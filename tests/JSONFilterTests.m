@@ -108,12 +108,51 @@ int main(void) {
     NSData *noDeferData = [NSJSONSerialization dataWithJSONObject:noDefer options:0 error:NULL];
     Check(RFFilteredResponseData(noDeferData, @"GetAllExperimentVariants", ads) == nil, @"Leave other experiments untouched");
     NSDictionary *cache = @{@"metadata": @{@"identifier": @"t2_x"}, @"variants": @[deferVariant, otherVariant]};
-    NSData *cleaned = RFCachedExperimentsWithoutAdLeaks([NSJSONSerialization dataWithJSONObject:cache options:0 error:NULL]);
+    NSData *cleaned = RFCachedExperimentsForPrefs([NSJSONSerialization dataWithJSONObject:cache options:0 error:NULL], ads);
     NSDictionary *cleanedCache = [NSJSONSerialization JSONObjectWithData:cleaned options:0 error:NULL];
     Check([cleanedCache[@"variants"] isEqual:@[otherVariant]] && [cleanedCache[@"metadata"] isEqual:cache[@"metadata"]],
           @"Clean the cached experiments file");
-    Check(RFCachedExperimentsWithoutAdLeaks(cleaned) == nil, @"Leave a clean cache alone");
-    Check(RFCachedExperimentsWithoutAdLeaks([@"not json" dataUsingEncoding:NSUTF8StringEncoding]) == nil, @"Ignore unreadable caches");
+    Check(RFCachedExperimentsForPrefs(cleaned, ads) == nil, @"Leave a clean cache alone");
+    Check(RFCachedExperimentsForPrefs([@"not json" dataUsingEncoding:NSUTF8StringEncoding], ads) == nil, @"Ignore unreadable caches");
+
+    // Following sort: Reddit's own sort menu, behind an experiment.
+    RFPrefs sorting = {0};
+    sorting.followingSort = YES;
+    NSArray *sortVariants = Filter(experiments, @"GetAllExperimentVariants", sorting)[@"data"][@"experimentVariants"];
+    Check(sortVariants.count == 3 && [sortVariants[2][@"experimentName"] isEqual:@"ios_for_you_following_sort_dropdown"] &&
+          [sortVariants[2][@"name"] isEqual:@"enabled"], @"Add the Following sort experiment");
+    NSDictionary *sortControl = @{@"data": @{@"experimentVariants": @[@{@"experimentName": @"ios_for_you_following_sort_dropdown",
+                                                                        @"id": @"7", @"name": @"control_1", @"version": @"3"}]}};
+    NSDictionary *sortSwitched = Filter(sortControl, @"GetAllExperimentVariants", sorting)[@"data"][@"experimentVariants"][0];
+    Check([sortSwitched isEqual:(@{@"experimentName": @"ios_for_you_following_sort_dropdown", @"id": @"7", @"name": @"enabled",
+                                  @"version": @"3"})], @"Switch the account into the sort menu's variant");
+    Check([Filter(experiments, @"GetAllExperimentVariants", nsfw) isEqual:experiments], @"Leave experiments alone with Following sort off");
+    NSDictionary *sortCache = [NSJSONSerialization JSONObjectWithData:RFCachedExperimentsForPrefs([NSJSONSerialization dataWithJSONObject:cache options:0 error:NULL], sorting) options:0 error:NULL];
+    Check([[sortCache[@"variants"] valueForKey:@"experimentName"] isEqual:(@[@"ios_home_feed_defer_query", @"ios_home_feed_evo", @"ios_for_you_following_sort_dropdown"])],
+          @"Add the sort experiment to the cache, keeping the rest with ads allowed");
+    NSDictionary *addedCache = @{@"variants": sortCache[@"variants"]};
+    NSDictionary *offCache = [NSJSONSerialization JSONObjectWithData:RFCachedExperimentsForPrefs([NSJSONSerialization dataWithJSONObject:addedCache options:0 error:NULL], nsfw) options:0 error:NULL];
+    Check([[offCache[@"variants"] valueForKey:@"experimentName"] isEqual:(@[@"ios_home_feed_defer_query", @"ios_home_feed_evo"])],
+          @"Take the added sort experiment out of the cache when turned off");
+    Check(RFFilteredResponseData([NSJSONSerialization dataWithJSONObject:sortControl options:0 error:NULL], @"GetAllExperimentVariants", nsfw) == nil,
+          @"Leave the server's own sort experiment alone when turned off");
+    // On, then off: the app's cache still has the server's variant switched to "enabled".
+    NSDictionary *switchedCache = @{@"variants": @[sortSwitched]};
+    NSDictionary *restoredCache = [NSJSONSerialization JSONObjectWithData:RFCachedExperimentsForPrefs([NSJSONSerialization dataWithJSONObject:switchedCache options:0 error:NULL], nsfw) options:0 error:NULL];
+    Check([restoredCache[@"variants"][0][@"name"] isEqual:@"control_1"] && [restoredCache[@"variants"][0][@"id"] isEqual:@"7"],
+          @"Put the server's own sort variant back in the cache when turned off");
+    Check(RFCachedExperimentsForPrefs([NSJSONSerialization dataWithJSONObject:switchedCache options:0 error:NULL], nsfw) == nil,
+          @"Put it back only once (a later \"enabled\" is the server's own)");
+    NSMutableURLRequest *followingRequest2 = [NSMutableURLRequest requestWithURL:[NSURL URLWithString:@"https://gql-fed.reddit.com/"]];
+    followingRequest2.HTTPBody = [NSJSONSerialization dataWithJSONObject:@{@"operationName": @"FollowingFeed", @"variables": @{@"sort": @"NEW", @"after": @"x"}} options:0 error:NULL];
+    NSDictionary *topVars = [NSJSONSerialization JSONObjectWithData:RFFeedRequestInSort(followingRequest2, @"TOP", @"WEEK").HTTPBody options:0 error:NULL][@"variables"];
+    Check([topVars isEqual:(@{@"sort": @"TOP", @"time": @"WEEK", @"after": @"x"})], @"Ask Following for Top this week");
+    NSMutableURLRequest *timedRequest = [followingRequest2 mutableCopy];
+    timedRequest.HTTPBody = [NSJSONSerialization dataWithJSONObject:@{@"variables": @{@"sort": @"TOP", @"time": @"DAY"}} options:0 error:NULL];
+    NSDictionary *hotVars = [NSJSONSerialization JSONObjectWithData:RFFeedRequestInSort(timedRequest, @"HOT", nil).HTTPBody options:0 error:NULL][@"variables"];
+    Check([hotVars isEqual:(@{@"sort": @"HOT"})], @"Ask Following for Hot, without a time range");
+    Check(RFFeedRequestInSort([NSURLRequest requestWithURL:[NSURL URLWithString:@"https://gql-fed.reddit.com/"]], @"TOP", @"WEEK") == nil,
+          @"Leave a request without a body alone");
 
     NSArray *cards = @[
       Card(@{@"__typename": @"IndicatorsCell", @"indicators": @[@"NSFW"]}),
@@ -159,6 +198,17 @@ int main(void) {
       Check(edges.count == 1 && [edges[0][@"node"][@"__typename"] isEqual:@"PostContent"], @"Remove related answers and preserve post content");
       Check([Filter(extras, op, off) isEqual:extras], @"Disabled recommendations preserve related answers");
     }
+    NSDictionary *pageAds = Post(@{@"detailComponents": @{@"components": @{@"edges": @[
+      @{@"node": @{@"__typename": @"ConversationAdFeedUnit", @"id": @"a"}},
+      @{@"node": @{@"__typename": @"ConversationAdPlaceholderFeedUnit", @"id": @"p"}},
+      @{@"node": @{@"__typename": @"PostContent"}}
+    ]}}});
+    RFPrefs promotedOnly = {.promoted = YES};
+    for (NSString *op in @[@"PostInfoById", @"PostDetailComponents"]) {
+      NSArray *pageEdges = Filter(pageAds, op, promotedOnly)[@"data"][@"postInfoById"][@"detailComponents"][@"components"][@"edges"];
+      Check(pageEdges.count == 1 && [pageEdges[0][@"node"][@"__typename"] isEqual:@"PostContent"], @"Remove conversation ads from a post page's parts");
+    }
+    Check([Filter(pageAds, @"PostInfoById", recommended) isEqual:pageAds], @"Leave conversation ads to the ads switch");
     NSDictionary *highlights = @{@"data": @{@"subredditInfoByName": @{@"highlightedPosts": @[
       @{@"post": @{@"isNsfw": @YES}}, @{@"post": @{@"isNsfw": @NO}}, NSNull.null
     ]}}};
@@ -236,8 +286,9 @@ int main(void) {
     RFDebugLevel level;
     NSArray *snapshot = [[RFSchemaDebug shared] snapshot];
     Check([[RFDebugChecks(snapshot, NO) valueForKey:kRFDebugOp] isEqual:(@[@"HomeFeedSdui", @"PopularFeedSdui", @"FollowingFeed",
-              @"FeedPostDetailsByIds", @"PostInfoById", @"PdpCommentsAds", @"Unfiltered requests", @"Other feed cards"])], @"Filter checks, in order");
-    Check([[RFDebugChecks(snapshot, YES) valueForKey:kRFDebugOp] isEqual:(@[@"Article links", @"Settings scrolling"])], @"App checks");
+              @"FeedPostDetailsByIds", @"PostInfoById", @"PdpCommentsAds", @"Unfiltered requests", @"Other post page parts", @"Other feed cards"])],
+          @"Filter checks, in order");
+    Check([[RFDebugChecks(snapshot, YES) valueForKey:kRFDebugOp] isEqual:(@[@"Article links", @"Archive", @"Settings scrolling"])], @"App checks");
     Check([RFDebugTitle(adsRow()) isEqual:@"Comment ads"] && [RFDebugTitle(@{kRFDebugOp: @"New"}) isEqual:@"New"], @"Checks have plain names");
     Check([status(@"PdpCommentsAds", &level) isEqual:@"Not checked"] && level == RFDebugLevelNone, @"An untested check");
     Check([status(@"Other feed cards", &level) isEqual:@"1 to report"] && level == RFDebugLevelNone, @"Unknown cards are worth reporting");
@@ -289,6 +340,39 @@ int main(void) {
     Filter(@{@"data": @{@"homeV4": @{@"elements": @{@"edges": @[@{@"node": @{@"__typename": @"CellGroup"}}]}}}}, @"HomeFeedSdui", off);
     Check([status(@"HomeFeedSdui", &level) isEqual:@"\u2717 Moved"] && level == RFDebugLevelBad, @"A miss with a new location");
     Check(![report containsString:@"secret_user"], @"The report never includes captured JSON");
+
+    // Post page parts RedditFilter doesn't know
+    Check([status(@"Other post page parts", &level) isEqual:@"\u2713 None"], @"No post page parts yet");
+    Filter(Post(@{@"detailComponents": @{@"components": @{@"edges": @[
+      @{@"node": @{@"__typename": @"RelatedPostsFeedUnit"}}, @{@"node": @{@"__typename": @"ShinyAdUnit"}}
+    ]}}}), @"PostInfoById", off);
+    NSDictionary *partsRow = nil;
+    for (NSDictionary *row in [[RFSchemaDebug shared] snapshot]) if ([row[kRFDebugOp] isEqual:@"Other post page parts"]) partsRow = row;
+    Check([status(@"Other post page parts", &level) isEqual:@"1 to report"] && [RFDebugDetails(partsRow) containsString:@"Not recognised:\nShinyAdUnit"] &&
+              [RFDebugDetails(partsRow) containsString:@"Known:\nRelatedPostsFeedUnit \u00b7 1 part"] && [RFDebugExplanation(partsRow) containsString:@"could be ads"],
+          [NSString stringWithFormat:@"Unknown post page parts are worth reporting: %@", RFDebugDetails(partsRow)]);
+    Check([[[RFSchemaDebug shared] reportText] containsString:@"not recognised: ShinyAdUnit"], @"The report lists post page parts");
+
+    // The archive and the lookups made for it
+    Check([status(@"Archive", &level) isEqual:@"Not checked"] && level == RFDebugLevelNone, @"The archive not used yet");
+    [[RFSchemaDebug shared] recordArchiveEvent:RFArchiveEventBusy count:1];
+    Check([status(@"Archive", &level) isEqual:@"No answer"] && level == RFDebugLevelNone, @"The archive busy");
+    [[RFSchemaDebug shared] recordArchiveEvent:RFArchiveEventAnswered count:1];
+    [[RFSchemaDebug shared] recordArchiveEvent:RFArchiveEventRestored count:3];
+    Check([status(@"Archive", &level) isEqual:@"\u2713 Working"] && level == RFDebugLevelGood, @"The archive answering");
+    [[RFSchemaDebug shared] recordArchiveEvent:RFArchiveEventCommentsUnknown count:1];
+    Check([status(@"Archive", &level) isEqual:@"\u2717 Not recognised"] && level == RFDebugLevelBad, @"A lookup Reddit no longer knows");
+    NSString *archiveReport = [[RFSchemaDebug shared] reportText];
+    Check([archiveReport containsString:@"Arctic Shift: 1 answered \u00b7 1 busy \u00b7 0 rate limited \u00b7 0 failed \u00b7 0 not asked"] &&
+              [archiveReport containsString:@"Comments lookup (LiveCommentsByIds): 0 answered \u00b7 1 not recognised \u00b7 0 failed"] &&
+              [archiveReport containsString:@"Put back: 3"],
+          [NSString stringWithFormat:@"The report counts the archive's answers: %@", archiveReport]);
+    [[RFSchemaDebug shared] reset];
+    Check([status(@"Archive", NULL) isEqual:@"Not checked"] && [status(@"Other post page parts", NULL) isEqual:@"\u2713 None"], @"Reset clears both");
+    RFSetDiagnosticsEnabled(NO);
+    [[RFSchemaDebug shared] recordArchiveEvent:RFArchiveEventAnswered count:1];
+    Check([status(@"Archive", NULL) isEqual:@"Not checked"], @"Nothing is counted with Diagnostics off");
+    RFSetDiagnosticsEnabled(YES);
     RFSetDiagnosticsEnabled(NO);
     Check([feedCardsRow()[kRFDebugFeedCards] count] == 0, @"Turning Diagnostics off clears the list");
     Filter(Feed(@[newCard]), @"HomeFeedSdui", off);

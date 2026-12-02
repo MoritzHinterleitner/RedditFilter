@@ -33,7 +33,7 @@ isScoreHidden
 isInitiallyCollapsed
 recommendationContext
 # Saved full-post request (JSONFilter.m)
-9a850d8edd30f4753731249f1feb895afdc9c45963f84e4a953a297778e2b63c
+a897adf7a4f3fe354e7d9800b7f07e7d1fb9c5cd3ad5a0c854bbed361c6ec1d4
 # Comment thread lines (ColoredComments.x)
 _TtC21PDP_CommentSheet_Impl15VerticalDivider
 _TtC63Components_CommentTreeItem_CommentTreeItemPresentation_Internal30CommentTreeItemVerticalDivider
@@ -49,8 +49,8 @@ _TtC18Subreddit_Internal29SubredditScreenViewController
 _TtC8Profiles30ProfileCoreStackViewController
 _TtC25PreviewModeViewController29PreviewModeViewControllerImpl
 _TtC8PDP_Impl17PDPViewController
-_TtC16Search_Core_Impl27SearchResultsViewController
-_TtC16Search_Core_Impl23TypeaheadViewController
+_TtC20Search_Core_Internal27SearchResultsViewController
+_TtC20Search_Core_Internal23TypeaheadViewController
 SearchDynamic
 subreddit_names
 _TtC9MultiFeed23MultiPageViewController
@@ -104,6 +104,11 @@ UpdatePostSaveState
 GetAllExperimentVariants
 experimentVariants
 ios_home_feed_defer_query
+# Following sort: Reddit's own sort menu on the Following tab, given to the account (JSONFilter.m)
+ios_for_you_following_sort_dropdown
+# Following sort's Top (FollowingSort.x): the Following tab, its sort menu and its feed's list
+feed-chip-id.following
+reddit_feed__content_view_following_surface
 # Browser login (Tweak.xm)
 /auth/v2/login/password
 /auth/v2/oauth/access-token/session
@@ -125,6 +130,35 @@ bodyTextColor
 metaTextColor
 contentStrong
 contentWeak
+# Show removed posts and comments (ArchiveRestore.m): how Reddit marks them, and what is put back
+removedByCategory
+isRemoved
+richtext
+authorInfo
+redditHandleInfo
+SubredditPost
+authorCommunityBadge
+AchievementBadge
+# Hidden profiles (ArchiveProfiles.m): the hidden-profile banner, the Comments tab, and the post card cells built
+UserComments
+redditorInfoByName
+ProfilesNoContentBannerUnit
+POST_VISITOR_FILTERED
+profileNoContentType
+MetadataCell
+PreviewTextCell
+# ...and deleted posts on profiles: the "Recovered" tag on cards, and how Reddit marks a deleted post
+FlairCell
+DeletedSubredditPost
+postsInfoByIds
+# ...and deleted comments on profiles: the comments lookup RedditFilter asks with (it has to be the app's own
+# persisted query, so its hash), and its query (the answer's field name is too short to find as text)
+LiveCommentsByIds
+293c23bcb819d5563b2108135176cd70dfd89132e606073c242d9290babcdaba
+LiveCommentsByIdsQuery
+# ...and a post its author deleted, made whole on its own page from a live post of its community
+outboundLink
+isArchived
 
 [legacy]
 # Before Reddit 2026.46

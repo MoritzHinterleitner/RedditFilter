@@ -49,6 +49,7 @@ To get it, see [Install](#install).
 
 - **Posts and ads**: hide promoted posts, ads in search results and comment ads, recommendations (including the endless **From your feed** list below a post's comments), NSFW posts, the **Videos for you** carousel, extra cards such as suggested communities, promos and surveys, and the floating new posts button on Home (**Refresh button**). These switches show that content when on, so turn one off to hide it. A For You page left short by hidden posts is topped up from the next page.
 - **Start on Following**: where Home has the For You and Following tabs, open Home on Following every time instead of the tab you last used. The switch is on the **Posts and ads** page, and only shows for accounts with those tabs.
+- **Sort Following**: adds a sort menu to the Following tab: Best, New, Hot, or Top and Controversial for the past hour, day, week, month, year or all time. Best and New are Reddit's own menu, which it only shows to some accounts; the others are added to it. Also on the **Posts and ads** page, for accounts with the Following tab. Reddit needs a restart after it's switched.
 - **Keywords**: hide posts that mention a word or phrase. Matching is whole-word and ignores capitals, and it checks a post's full text, not just the title and preview. With **Filter comments too**, comments that mention a keyword are hidden with their replies, or replaced by a placeholder if you want to keep the replies.
 - **Website and flair**: add `site:x.com` to the keywords to hide posts linking to that site, `flair:Meme` to hide a flair everywhere, or `r/gaming flair:Meme` to hide it in one community.
 
@@ -67,11 +68,13 @@ To get it, see [Install](#install).
 
 ### Experimental features
 
-These are new, so they're off by default. They work in any app language.
+These are new, so they're off by default. They work in any app language. They're on two pages: **Feed position** and **Archive**.
 
 - **Keep feed position**: stay where you were in For You, and in Following and Popular while Reddit shows them as feed tabs, even after Reddit closes. Popular and Latest, which Reddit opens from the side menu, keep their place when **Reopen screens** reopens them. Reddit normally jumps back to the top after 10 minutes away. Pull down to refresh.
 - **Reopen screens**: brings back Popular and Latest from the side menu, the communities, custom feeds, profiles, searches and posts you had open, up to six screens deep, on Home or in the You or Inbox tab. Posts open at the top, with a **Back to where you were** button that scrolls to the comment you were reading, even in replies you had expanded or on a later page of comments. A post you opened at a comment, from the Inbox say, reopens at that comment. If a screen can't be reopened, the ones before it still come back. Communities use their default sort. If you open Reddit from a notification or a link, that screen is shown first, and going back to Home brings back where you were, unless you went further than that screen.
 - **Restore after swiping away** and **Restore for**: by default, your place only comes back if iOS closed Reddit, for 12 hours. You can also have it back after swiping Reddit away, and keep it for 24 hours or with no limit.
+- **Show removed**: shows the original text of removed and deleted comments, and the title and text of removed posts, when they can be found in [Arctic Shift](https://arctic-shift.photon-reddit.com), a public archive of Reddit. Recovered ones are marked. It only works for what the archive saved before it was removed, and it sends the archive the IDs of the removed posts and comments you open (and, for a post its author deleted, the name of its community, to show the post in full), so it's off by default. On the **Archive** page.
+  - **Profiles too**: people can hide their posts and comments from their profile. This shows what the archive saved of them on their profile's Posts and Comments tabs, newest first. On other profiles, posts and comments that were deleted or removed are put back where they were (when the tab is sorted by New). They're marked "Recovered". It sends the archive the usernames of the profiles you open, and the IDs of the posts their recovered comments are on (for the posts' titles).
 
 ### More
 
