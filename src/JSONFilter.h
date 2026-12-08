@@ -25,6 +25,8 @@ typedef struct {
   BOOL archiveProfiles; // ...and fill hidden profiles from it (not a filter)
   BOOL archiveRestore; // put back removed posts' and comments' text from an archive (not a filter)
   BOOL followingSort; // turn on Reddit's own sort menu on the Following tab (an experiment)
+  BOOL classicCommentViewer; // the full-screen media viewer from before the vertical post feed
+  BOOL gamesTab; // hide the Games tab: the account is told it isn't eligible for it
 } RFPrefs;
 
 #ifdef __cplusplus
@@ -73,9 +75,14 @@ NSData *RFFilteredResponseData(NSData *data, NSString *operationName, RFPrefs pr
 
 // Reddit's cached copy of its experiments (an ExperimentVariants file), edited as the fresh ones are
 // in RFFilteredResponseData: without the ones that make the app load ads where the filter can't see
-// them (promoted), and with the Following sort menu's experiment (followingSort). The app reads it at
-// launch, before it fetches fresh ones. Returns nil if nothing changed.
+// them (promoted) or the vertical media feed (classicCommentViewer), and with the Following sort menu's
+// experiment (followingSort). The app reads it at launch, before it fetches fresh ones. Returns nil if
+// nothing changed.
 NSData *RFCachedExperimentsForPrefs(NSData *data, RFPrefs prefs);
+
+// Whether a cached experiments file puts the account in Reddit's vertical media viewer (the experiment
+// Classic comment viewer removes): 1 if it does, 0 if it doesn't, -1 if the file can't be read.
+int RFCachedVerticalViewer(NSData *data);
 
 // Feed cards only carry the first 300 characters of a post's text. Returns a request for the full
 // posts on a feed page (the one the app itself makes after showing the page), or nil when there are

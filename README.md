@@ -47,7 +47,7 @@ To get it, see [Install](#install).
 
 ### Filters
 
-- **Posts and ads**: hide promoted posts, ads in search results and comment ads, recommendations (including the endless **From your feed** list below a post's comments), NSFW posts, the **Videos for you** carousel, extra cards such as suggested communities, promos and surveys, and the floating new posts button on Home (**Refresh button**). These switches show that content when on, so turn one off to hide it. A For You page left short by hidden posts is topped up from the next page.
+- **Posts and ads**: hide promoted posts, ads in search results and comment ads, recommendations (including the endless **From your feed** list below a post's comments), NSFW posts, the **Videos for you** carousel and extra cards such as suggested communities, promos and surveys. These switches show that content when on, so turn one off to hide it. A For You page left short by hidden posts is topped up from the next page.
 - **Start on Following**: where Home has the For You and Following tabs, open Home on Following every time instead of the tab you last used. The switch is on the **Posts and ads** page, and only shows for accounts with those tabs.
 - **Sort Following**: adds a sort menu to the Following tab: Best, New, Hot, or Top and Controversial for the past hour, day, week, month, year or all time. Best and New are Reddit's own menu, which it only shows to some accounts; the others are added to it. Also on the **Posts and ads** page, for accounts with the Following tab. Reddit needs a restart after it's switched.
 - **Keywords**: hide posts that mention a word or phrase. Matching is whole-word and ignores capitals, and it checks a post's full text, not just the title and preview. With **Filter comments too**, comments that mention a keyword are hidden with their replies, or replaced by a placeholder if you want to keep the replies.
@@ -60,10 +60,11 @@ To get it, see [Install](#install).
 
 ### Display
 
-- **Appearance**: hide awards and scores on posts and comments, and give each reply level its own colour with **Coloured comment threads**. **Apollo style** colours only each comment's own line.
+- **Appearance**: hide awards and scores on posts and comments, and give each reply level its own colour with **Coloured comment threads**. **Apollo style** colours only each comment's own line. You can also hide the floating new posts button on Home (**Refresh button**) and the **Games tab** in the tab bar.
 - **Article links**: choose how links opened from a post show: **Reddit's viewer**, **Reddit's viewer, full page** (without the votes and comments panel), or **Safari**, an in-app Safari sheet that uses your Safari content blockers. See [Safari article links](#safari-article-links). The Safari option is by [dukevin](https://github.com/dukevin).
 - **Swipe to collapse**: swipe a comment to collapse it and its replies, or swipe further to collapse the whole thread. Choose left, right or both, with optional haptics. **Tap to collapse too** keeps tap and long press, and **AutoMod** always collapses AutoMod comments.
 - **Swipe posts**: in feeds, swipe a post left to upvote it, or further to downvote it, and swipe right to save it. Swiping again removes the vote or unsaves the post. Profiles keep Reddit's own swipes. It's on the **Swipe gestures** page.
+- **Keep classic comment viewer**: keeps the full-screen viewer for pictures and videos where swiping up opens the comments and swiping sideways shows the next post. Reddit is testing a vertical feed of posts instead, and this keeps the classic viewer if Reddit moves your account to it, so you'll only see a change then. It's on the **Swipe gestures** page and off by default. Close and reopen Reddit after changing it. By [Vinceundco](https://github.com/Vinceundco).
 - **Play RedGIFs directly**: Reddit's copies of RedGIFs videos have no sound, so this plays the originals from RedGIFs instead. **Prefer SD** and **Prefer SD on mobile data** keep data use down. Your device connects to RedGIFs directly, and Reddit's silent version plays if RedGIFs can't be reached.
 
 ### Experimental features
@@ -78,6 +79,7 @@ These are new, so they're off by default. They work in any app language. They're
 
 ### More
 
+- **Favourite followed users**: Reddit's servers turn down the star next to a followed user in the side menu, so Reddit says "Sorry, can't reach Reddit". RedditFilter makes the change through Reddit's older favourites request instead. This is always on.
 - **Open Reddit links here**: a separate Safari extension opens incoming Reddit links from Safari in the app, asking first each time. It does not block ads or enable the article browser.
 - **Stats**: see how much has been hidden in total, today and by filter, and how many tracker requests were blocked. It stays on your device.
 - **Backup**: export your settings, keywords and stats to a file, and import them later. No account details are included.
@@ -159,5 +161,7 @@ For jailbroken devices, `make package` builds a deb (add `THEOS_PACKAGE_SCHEME=r
 Based on original work by [level3tjg](https://github.com/level3tjg/RedditFilter) and [NicholasBly](https://github.com/NicholasBly/RedditFilter).
 
 In-app Safari for article links by [dukevin](https://github.com/dukevin) ([#1](https://github.com/and101/RedditFilter/pull/1)).
+
+"Keep classic comment viewer" by [Vinceundco](https://github.com/Vinceundco) ([#2](https://github.com/and101/RedditFilter/pull/2)).
 
 The sideloaded IPA includes [RedditSideloadFix](https://github.com/level3tjg/RedditSideloadFix) by level3tjg (MIT), with fixes, and [fishhook](https://github.com/facebook/fishhook) (BSD).

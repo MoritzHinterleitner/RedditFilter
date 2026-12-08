@@ -18,6 +18,7 @@
 #import "SwipeCollapse.h"
 #import "FeedSwipe.h"
 #import "FollowingSort.h"
+#import "ProfileFavourites.h"
 #import "SavedPosts.h"
 #import "ArchiveRestore.h"
 #import "ArchiveProfiles.h"
@@ -27,6 +28,10 @@
 // Cached copy of the settings, read by the network hook on background threads.
 static RFPrefs globalPrefs;
 static os_unfair_lock globalPrefsLock = OS_UNFAIR_LOCK_INIT;
+
+// Set while the Games tab is (or was) hidden here, so showing it again forgets the app's saved answer,
+// which may be the filtered one.
+static NSString *const kRFGamesTabHiddenKey = @"RFGamesTabHidden";
 
 extern "C" void RFReloadPreferences(void) {
   NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
@@ -51,6 +56,10 @@ extern "C" void RFReloadPreferences(void) {
   prefs.archiveRestore = [defaults boolForKey:kRedditFilterArchiveRestore];
   prefs.archiveProfiles = prefs.archiveRestore && [defaults boolForKey:kRedditFilterArchiveProfiles];
   prefs.followingSort = [defaults boolForKey:kRedditFilterFollowingSort];
+  prefs.classicCommentViewer = [defaults boolForKey:kRedditFilterClassicCommentViewer];
+  prefs.gamesTab = [defaults boolForKey:kRedditFilterGamesTab];
+  // Hidden during a session, Reddit can save the filtered answer before the next launch.
+  if (prefs.gamesTab && ![defaults boolForKey:kRFGamesTabHiddenKey]) [defaults setBool:YES forKey:kRFGamesTabHiddenKey];
   RFSetTrackerBlocking([defaults boolForKey:kRedditFilterBlockTrackers]);
   // Keep feed position: the kept posts were filtered with the old settings, so a change forgets them
   // (otherwise posts the new settings hide could come back). Not at launch, only when they change.
@@ -1077,6 +1086,30 @@ static BOOL RFIsAPIHost(NSString *host) {
     };
   }
 
+  // Favourites for followed users (ProfileFavourites.h): Reddit turns down the star for every profile, so
+  // the change goes through /api/favorite instead, and the app is told it worked.
+  if (completionHandler && !ownRequest && [operation isEqualToString:@"CommunityDrawerItemsV2"]) {
+    void (^appHandler)(NSData *, NSURLResponse *, NSError *) = completionHandler;
+    completionHandler = ^(NSData *data, NSURLResponse *response, NSError *error) {
+      if (RFIsOK(response, error)) RFProfileFavouritesNoteDrawer(data);
+      appHandler(data, response, error);
+    };
+  }
+  if (completionHandler && !ownRequest && [operation isEqualToString:@"UpdateSubredditFavoriteState"]) {
+    void (^appHandler)(NSData *, NSURLResponse *, NSError *) = completionHandler;
+    NSURLSession *session = self;
+    NSURLRequest *favouriteRequest = request;
+    completionHandler = ^(NSData *data, NSURLResponse *response, NSError *error) {
+      NSURLRequest *favourite = RFIsOK(response, error) ? RFProfileFavouriteRequest(favouriteRequest, data) : nil;
+      if (!favourite) return appHandler(data, response, error);
+      [[session dataTaskWithRequest:RFOwnRequest(favourite)
+                  completionHandler:^(NSData *favouriteData, NSURLResponse *favouriteResponse, NSError *favouriteError) {
+                    BOOL done = RFIsOK(favouriteResponse, favouriteError) && RFProfileFavouriteSucceeded(favouriteData);
+                    appHandler(done ? RFProfileFavouriteAnswer(data) : data, response, error);
+                  }] resume];
+    };
+  }
+
   // Swipe posts: which posts are saved, so a right swipe can say "Unsave" (read after the app has the answer).
   BOOL isPostDetails = [operation isEqualToString:@"FeedPostDetailsByIds"];
   if (completionHandler && (isPostDetails || [operation isEqualToString:@"UpdatePostSaveState"]) && RFFeedSwipeEnabled()) {
@@ -1227,11 +1260,9 @@ static BOOL RFIsAPIHost(NSString *host) {
 #pragma mark - Cached experiments
 
 // Reddit keeps each account's experiments in <group container>/Library/Application Support/<account>/
-// ExperimentVariants and applies them at launch, before it fetches fresh ones. Cleaned here so the
-// ad-leaking experiments are gone from the first launch, not just the one after. Returns YES if any
-// were removed (an app that has already read them keeps using them until it's reopened).
-BOOL RFCleanCachedExperiments(void) {
-  BOOL removed = NO;
+// ExperimentVariants and applies them at launch, before it fetches fresh ones.
+static NSArray<NSString *> *RFExperimentCachePaths(void) {
+  NSMutableArray<NSString *> *paths = [NSMutableArray array];
   NSFileManager *fm = NSFileManager.defaultManager;
   NSString *group = @"group.com.reddit.Reddit";
   NSMutableOrderedSet<NSString *> *containers = [NSMutableOrderedSet orderedSet];
@@ -1242,13 +1273,70 @@ BOOL RFCleanCachedExperiments(void) {
                                                [@"Documents/FakeGroupContainers" stringByAppendingPathComponent:group]]];
   for (NSString *container in containers) {
     NSString *support = [container stringByAppendingPathComponent:@"Library/Application Support"];
-    for (NSString *account in [fm contentsOfDirectoryAtPath:support error:nil]) {
-      NSString *path = [[support stringByAppendingPathComponent:account] stringByAppendingPathComponent:@"ExperimentVariants"];
-      NSData *cleaned = RFCachedExperimentsForPrefs([NSData dataWithContentsOfFile:path], globalPrefs);
-      if (cleaned && [cleaned writeToFile:path options:NSDataWritingAtomic error:nil]) removed = YES;
-    }
+    for (NSString *account in [fm contentsOfDirectoryAtPath:support error:nil])
+      [paths addObject:[[support stringByAppendingPathComponent:account] stringByAppendingPathComponent:@"ExperimentVariants"]];
+  }
+  return paths;
+}
+
+// Cleaned here so the experiments RedditFilter removes (ad-leaking ones, the vertical media viewer) are
+// gone from the first launch, not just the one after. Returns YES if any were removed (an app that has
+// already read them keeps using them until it's reopened).
+BOOL RFCleanCachedExperiments(void) {
+  os_unfair_lock_lock(&globalPrefsLock);
+  RFPrefs prefs = globalPrefs;
+  os_unfair_lock_unlock(&globalPrefsLock);
+  BOOL removed = NO;
+  for (NSString *path in RFExperimentCachePaths()) {
+    NSData *cleaned = RFCachedExperimentsForPrefs([NSData dataWithContentsOfFile:path], prefs);
+    if (cleaned && [cleaned writeToFile:path options:NSDataWritingAtomic error:nil]) removed = YES;
   }
   return removed;
+}
+
+// YES when Reddit's cached experiments say this device's accounts already have the classic viewer: at
+// least one cache was read and none puts its account in the vertical one. Only meaningful with Classic
+// comment viewer off, as that removes the experiment from the cache.
+BOOL RFAccountsHaveClassicViewer(void) {
+  BOOL read = NO;
+  for (NSString *path in RFExperimentCachePaths()) {
+    int viewer = RFCachedVerticalViewer([NSData dataWithContentsOfFile:path]);
+    if (viewer == 1) return NO;
+    if (viewer == 0) read = YES;
+  }
+  return read;
+}
+
+#pragma mark - Games tab
+
+// Reddit keeps each account's answer to GamesTabEligibility in its settings (AccountSettings-<name>) for a
+// day, and builds the tab bar from it before asking again. Hiding sets a saved "eligible" to no, so the tab
+// goes at this launch. Showing it again (once it was hidden here) forgets the saved answers, so the app
+// asks the server.
+static void RFApplyGamesTabSwitch(BOOL hide) {
+  NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
+  if (!hide && ![defaults boolForKey:kRFGamesTabHiddenKey]) return;
+  // CFBundle's ID, not NSBundle's: a re-signed app saves under its new ID, but NSBundle tells code in the
+  // app the original one (RedditSideloadFix).
+  NSString *domain = (__bridge NSString *)CFBundleGetIdentifier(CFBundleGetMainBundle());
+  NSDictionary *all = domain ? [defaults persistentDomainForName:domain] : nil;
+  for (NSString *key in all) {
+    if (![key isKindOfClass:NSString.class] || ![key hasPrefix:@"AccountSettings-"] ||
+        ![all[key] isKindOfClass:NSDictionary.class])
+      continue;
+    NSMutableDictionary *settings = [all[key] mutableCopy];
+    if (hide) {
+      id cached = settings[@"gamesTabGQLEligibilityCachedValueKey2"];
+      if (![cached isKindOfClass:NSNumber.class] || ![cached boolValue]) continue;
+      settings[@"gamesTabGQLEligibilityCachedValueKey2"] = @NO;
+    } else {
+      if (!settings[@"gamesTabGQLEligibilityFetchedAtKey2"] && !settings[@"gamesTabGQLEligibilityCachedValueKey2"]) continue;
+      [settings removeObjectsForKeys:@[ @"gamesTabGQLEligibilityFetchedAtKey2", @"gamesTabGQLEligibilityCachedValueKey2" ]];
+    }
+    [defaults setObject:settings forKey:key];
+  }
+  if (hide) [defaults setBool:YES forKey:kRFGamesTabHiddenKey];
+  else [defaults removeObjectForKey:kRFGamesTabHiddenKey];
 }
 
 #pragma mark - Swift model and UI hooks
@@ -1336,9 +1424,12 @@ static void RFArchiveObserve(RFArchiveEvent event, NSUInteger count) {
     kRedditFilterArchiveRestore : @NO,
     kRedditFilterArchiveProfiles : @NO,
     kRedditFilterBlockTrackers : @NO,
+    kRedditFilterClassicCommentViewer : @NO,
+    kRedditFilterGamesTab : @NO,
   }];
   RFReloadPreferences();
-  if (globalPrefs.promoted || globalPrefs.followingSort) RFCleanCachedExperiments();
+  RFApplyGamesTabSwitch(globalPrefs.gamesTab);
+  if (globalPrefs.promoted || globalPrefs.followingSort || globalPrefs.classicCommentViewer) RFCleanCachedExperiments();
 
   %init;
   %init(SwiftClasses, Post = CoreClass(@"Post"), Comment = CoreClass(@"Comment"));

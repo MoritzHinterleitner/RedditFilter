@@ -20,6 +20,7 @@
 #define kRedditFilterVideosForYou @"kRedditFilterVideosForYou"
 #define kRedditFilterExtraCards @"kRedditFilterExtraCards" // hide suggestion, promo and survey cards in feeds
 #define kRedditFilterRefreshPill @"kRedditFilterRefreshPill" // hide the floating "new posts" button on Home
+#define kRedditFilterGamesTab @"kRedditFilterGamesTab" // hide the Games tab in the tab bar
 #define kRedditFilterStartOnFollowing @"kRedditFilterStartOnFollowing" // Home opens on Following where it has tabs
 #define kRedditFilterFollowingSort @"kRedditFilterFollowingSort" // show Reddit's own sort menu on the Following tab
 #define kRedditFilterKeywords @"kRedditFilterKeywords" // array of strings
@@ -36,6 +37,7 @@
 #define kRedditFilterRestoreAfterSwipe @"kRedditFilterRestoreAfterSwipe" // restore even after Reddit was swiped away
 #define kRedditFilterRestoreHours @"kRedditFilterRestoreHours" // restore for 12 or 24 hours after leaving, 0 = always
 #define kRedditFilterSafariLinks @"kRedditFilterSafariLinks"
+#define kRedditFilterClassicCommentViewer @"kRedditFilterClassicCommentViewer" // full-screen media: swipe up for the comments
 #define kRedditFilterCheckUpdates @"kRedditFilterCheckUpdates"
 #define kRedditFilterArchiveProfiles @"kRedditFilterArchiveProfiles" // with Show removed: fill hidden profiles from the archive
 #define kRedditFilterArchiveRestore @"kRedditFilterArchiveRestore" // put back removed posts' and comments' text from an archive

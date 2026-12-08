@@ -154,6 +154,52 @@ int main(void) {
     Check(RFFeedRequestInSort([NSURLRequest requestWithURL:[NSURL URLWithString:@"https://gql-fed.reddit.com/"]], @"TOP", @"WEEK") == nil,
           @"Leave a request without a body alone");
 
+    // Games tab: the account is told it isn't eligible, so the app leaves the tab out.
+    RFPrefs games = {.gamesTab = YES};
+    NSDictionary *eligible = @{@"data": @{@"identity": @{@"__typename": @"Identity", @"isGamesTabEligible": @YES}}};
+    Check(RFPrefsAnyEnabled(games), @"Games tab counts as a filter");
+    Check([Filter(eligible, @"GamesTabEligibility", games)[@"data"][@"identity"][@"isGamesTabEligible"] isEqual:@NO],
+          @"Say the account can't have the Games tab");
+    Check(RFFilteredResponseData([NSJSONSerialization dataWithJSONObject:eligible options:0 error:NULL], @"GamesTabEligibility", ads) == nil,
+          @"Leave the Games tab with the switch off");
+    NSDictionary *notEligible = @{@"data": @{@"identity": @{@"isGamesTabEligible": @NO}}};
+    Check(RFFilteredResponseData([NSJSONSerialization dataWithJSONObject:notEligible options:0 error:NULL], @"GamesTabEligibility", games) == nil,
+          @"Leave an account without the Games tab alone");
+    Check(RFFilteredResponseData([NSJSONSerialization dataWithJSONObject:@{@"data": @{@"identity": [NSNull null]}} options:0 error:NULL],
+                                 @"GamesTabEligibility", games) == nil,
+          @"Leave a logged-out answer alone");
+
+    // Classic comment viewer: only the vertical media feed's experiment goes, not the related ones.
+    RFPrefs classic = {.classicCommentViewer = YES};
+    NSDictionary *viewer = @{@"experimentName": @"ios_fbp_reimagine_m1", @"name": @"enabled"};
+    NSDictionary *scrims = @{@"experimentName": @"ios_fbp_reimagine_scrims", @"name": @"variant_1"};
+    NSDictionary *m2m3 = @{@"experimentName": @"ios_fbp_m2_m3_meg", @"name": @"ios_fbp_reimagine_m2"};
+    NSDictionary *viewerExperiments =
+        @{@"data": @{@"experimentVariants": @[viewer, otherVariant, scrims, deferVariant, m2m3]}};
+    Check(RFPrefsAnyEnabled(classic), @"Classic comment viewer counts as a filter");
+    Check([Filter(viewerExperiments, @"GetAllExperimentVariants", classic)[@"data"][@"experimentVariants"]
+              isEqual:(@[otherVariant, scrims, deferVariant, m2m3])],
+          @"Drop the vertical viewer experiment, keep the rest");
+    Check([Filter(viewerExperiments, @"GetAllExperimentVariants", ads)[@"data"][@"experimentVariants"]
+              isEqual:(@[viewer, otherVariant, scrims, m2m3])],
+          @"Keep the vertical viewer with the switch off");
+    RFPrefs adsAndClassic = {.promoted = YES, .classicCommentViewer = YES};
+    Check([Filter(viewerExperiments, @"GetAllExperimentVariants", adsAndClassic)[@"data"][@"experimentVariants"]
+              isEqual:(@[otherVariant, scrims, m2m3])],
+          @"Drop both kinds together");
+    NSDictionary *viewerCache = @{@"metadata": @{@"identifier": @"t2_x"}, @"variants": @[viewer, otherVariant]};
+    NSData *viewerCacheData = [NSJSONSerialization dataWithJSONObject:viewerCache options:0 error:NULL];
+    NSDictionary *cleanedViewerCache =
+        [NSJSONSerialization JSONObjectWithData:RFCachedExperimentsForPrefs(viewerCacheData, classic) options:0 error:NULL];
+    Check([cleanedViewerCache[@"variants"] isEqual:@[otherVariant]], @"Clean the vertical viewer from the cache");
+    Check(RFCachedExperimentsForPrefs(viewerCacheData, ads) == nil, @"Leave the cached viewer with the switch off");
+    Check(RFCachedVerticalViewer(viewerCacheData) == 1, @"See the vertical viewer in the cache");
+    NSDictionary *classicCache = @{@"variants": @[scrims, otherVariant, m2m3]};
+    Check(RFCachedVerticalViewer([NSJSONSerialization dataWithJSONObject:classicCache options:0 error:NULL]) == 0,
+          @"See an account that already has the classic viewer");
+    Check(RFCachedVerticalViewer([@"not json" dataUsingEncoding:NSUTF8StringEncoding]) == -1 && RFCachedVerticalViewer(nil) == -1,
+          @"Can't tell from an unreadable cache");
+
     NSArray *cards = @[
       Card(@{@"__typename": @"IndicatorsCell", @"indicators": @[@"NSFW"]}),
       Card(@{@"__typename": @"TitleWithThumbnailCell", @"indicatorsCell": @{@"indicators": @[@"nsfw"]}}),

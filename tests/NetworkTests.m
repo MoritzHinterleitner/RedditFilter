@@ -223,12 +223,13 @@ static char kRFDelegateQueueKey;
 
 // Loads a Home page the way the app does and returns what the app got. Waits `settle` seconds after
 // the page arrives to catch a second delivery.
-static NSDictionary *LoadHome(NSURLSession *session, NSTimeInterval settle, RFTiming *timing) {
+static NSDictionary *LoadOperation(NSURLSession *session, NSString *operation, NSDictionary *variables,
+                                   NSTimeInterval settle, RFTiming *timing) {
   NSMutableURLRequest *request = [NSMutableURLRequest requestWithURL:[NSURL URLWithString:[NSString stringWithFormat:@"https://%@/", gHost]]];
   request.HTTPMethod = @"POST";
-  [request setValue:@"HomeFeedSdui" forHTTPHeaderField:@"X-APOLLO-OPERATION-NAME"];
+  [request setValue:operation forHTTPHeaderField:@"X-APOLLO-OPERATION-NAME"];
   [request setValue:@"loid-test" forHTTPHeaderField:@"x-reddit-loid"]; // the account, for Keep feed position
-  request.HTTPBody = [NSJSONSerialization dataWithJSONObject:@{@"operationName" : @"HomeFeedSdui", @"variables" : @{}}
+  request.HTTPBody = [NSJSONSerialization dataWithJSONObject:@{@"operationName" : operation, @"variables" : variables}
                                                      options:0
                                                        error:NULL];
   dispatch_semaphore_t arrived = dispatch_semaphore_create(0);
@@ -258,6 +259,10 @@ static NSDictionary *LoadHome(NSURLSession *session, NSTimeInterval settle, RFTi
     timing->calls = calls;
   }
   return [NSJSONSerialization JSONObjectWithData:page options:0 error:NULL];
+}
+
+static NSDictionary *LoadHome(NSURLSession *session, NSTimeInterval settle, RFTiming *timing) {
+  return LoadOperation(session, @"HomeFeedSdui", @{}, settle, timing);
 }
 
 // Looks up videos without going through the page hook, so the quality choice can be checked directly.

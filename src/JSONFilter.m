@@ -35,7 +35,7 @@ static id RFValueAtPath(id root, NSString *path) {
 
 BOOL RFPrefsAnyEnabled(RFPrefs p) {
   return p.promoted || p.recommended || p.nsfw || p.awards || p.scores || p.automod || p.videosForYou || p.extraCards || p.keywords ||
-         p.redgifsDirect || p.followingSort;
+         p.redgifsDirect || p.followingSort || p.classicCommentViewer || p.gamesTab;
 }
 
 #pragma mark - Counting what's hidden
@@ -749,6 +749,16 @@ static NSSet<NSString *> *RFAdLeakExperiments(void) {
   return set;
 }
 
+// The full-screen media viewer as a vertical feed, where swiping up shows the next post. Without it the
+// viewer is the earlier one: swipe up for the comments, sideways for the next post. Only this experiment:
+// the other ios_fbp_reimagine_* ones (scrims, post info, galleries) are separate features.
+static NSString *const kRFVerticalViewerExperiment = @"ios_fbp_reimagine_m1";
+
+static BOOL RFDropsExperiment(NSString *name, RFPrefs prefs) {
+  if (prefs.promoted && [RFAdLeakExperiments() containsObject:name]) return YES;
+  return prefs.classicCommentViewer && [name isEqualToString:kRFVerticalViewerExperiment];
+}
+
 // Following sort: Reddit's own Best/New menu on the Following tab, which it only shows to accounts in
 // this experiment. Given to the account here, as the server would.
 static NSString *const kRFFollowingSortExperiment = @"ios_for_you_following_sort_dropdown";
@@ -758,9 +768,10 @@ static NSString *const kRFAddedVariantId = @"0"; // marks a variant RedditFilter
 // can put it back in the app's cache before the server's next answer does.
 static NSString *const kRFSwitchedSortVariantKey = @"RFSwitchedFollowingSortVariant";
 
-// Edits a list of variants for the settings: drops the ad-leaking experiments (the app then treats
-// them as not assigned) and, with Following sort on, puts the account in the sort menu's experiment.
-// With it off, takes out the variant added here, and puts back the server's own if it was switched.
+// Edits a list of variants for the settings: drops the ad-leaking and vertical viewer experiments (the
+// app then treats them as not assigned) and, with Following sort on, puts the account in the sort menu's
+// experiment. With it off, takes out the variant added here, and puts back the server's own if it was
+// switched.
 static BOOL RFAdjustExperiments(NSMutableDictionary *container, NSString *key, RFPrefs prefs) {
   NSArray *variants = RFArray(container[key]);
   if (!variants) return NO;
@@ -768,7 +779,7 @@ static BOOL RFAdjustExperiments(NSMutableDictionary *container, NSString *key, R
   BOOL changed = NO, hasSort = NO;
   for (__strong id item in variants) {
     NSString *name = RFString(RFDict(item)[@"experimentName"]) ?: @"";
-    if (prefs.promoted && [RFAdLeakExperiments() containsObject:name]) {
+    if (RFDropsExperiment(name, prefs)) {
       changed = YES;
       continue;
     }
@@ -838,9 +849,28 @@ NSData *RFCachedExperimentsForPrefs(NSData *data, RFPrefs prefs) {
   return [NSJSONSerialization dataWithJSONObject:json options:0 error:NULL];
 }
 
+int RFCachedVerticalViewer(NSData *data) {
+  if (!data.length) return -1;
+  NSArray *variants = RFArray(RFDict([NSJSONSerialization JSONObjectWithData:data options:0 error:NULL])[@"variants"]);
+  if (!variants) return -1;
+  for (id item in variants)
+    if ([RFString(RFDict(item)[@"experimentName"]) isEqualToString:kRFVerticalViewerExperiment]) return 1;
+  return 0;
+}
+
+// Games tab: Reddit adds it to the tab bar for accounts the server calls eligible
+// ({"identity": {"isGamesTabEligible": true}}), so the switch answers that it isn't.
+static BOOL RFHideGamesTab(NSDictionary *payload) {
+  NSMutableDictionary *identity = RFMutableDict(payload[@"identity"]);
+  if (!RFTrue(identity[@"isGamesTabEligible"])) return NO;
+  identity[@"isGamesTabEligible"] = @NO;
+  return YES;
+}
+
 static BOOL RFFilterResponse(NSMutableDictionary *json, NSDictionary *payload, NSString *op, const RFContext *ctx) {
   if ([op isEqualToString:@"GetAllExperimentVariants"])
     return RFAdjustExperiments(RFMutableDict(payload), @"experimentVariants", ctx->prefs);
+  if ([op isEqualToString:@"GamesTabEligibility"]) return ctx->prefs.gamesTab && RFHideGamesTab(payload);
   for (size_t i = 0; i < sizeof(kFastPaths) / sizeof(kFastPaths[0]); i++) {
     const RFFastPath *fast = &kFastPaths[i];
     if (![op isEqualToString:fast->operation]) continue;
