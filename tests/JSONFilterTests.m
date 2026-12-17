@@ -237,12 +237,13 @@ int main(void) {
 
     NSDictionary *extras = Post(@{@"detailComponents": @{@"components": @{@"edges": @[
       @{@"node": @{@"__typename": @"RelatedAnswersFeedUnit"}},
-      @{@"node": @{@"__typename": @"PostContent"}}
+      @{@"node": @{@"__typename": @"PostContent"}},
+      @{@"node": @{@"__typename": @"RelatedPostsFeedUnit", @"title": @"Related posts", @"components": @[]}}
     ]}}});
     for (NSString *op in @[@"PostInfoById", @"Unknown"]) {
       NSArray *edges = Filter(extras, op, recommended)[@"data"][@"postInfoById"][@"detailComponents"][@"components"][@"edges"];
-      Check(edges.count == 1 && [edges[0][@"node"][@"__typename"] isEqual:@"PostContent"], @"Remove related answers and preserve post content");
-      Check([Filter(extras, op, off) isEqual:extras], @"Disabled recommendations preserve related answers");
+      Check(edges.count == 1 && [edges[0][@"node"][@"__typename"] isEqual:@"PostContent"], @"Remove related answers and posts and preserve post content");
+      Check([Filter(extras, op, off) isEqual:extras], @"Disabled recommendations preserve related answers and posts");
     }
     NSDictionary *pageAds = Post(@{@"detailComponents": @{@"components": @{@"edges": @[
       @{@"node": @{@"__typename": @"ConversationAdFeedUnit", @"id": @"a"}},
@@ -390,7 +391,8 @@ int main(void) {
     // Post page parts RedditFilter doesn't know
     Check([status(@"Other post page parts", &level) isEqual:@"\u2713 None"], @"No post page parts yet");
     Filter(Post(@{@"detailComponents": @{@"components": @{@"edges": @[
-      @{@"node": @{@"__typename": @"RelatedPostsFeedUnit"}}, @{@"node": @{@"__typename": @"ShinyAdUnit"}}
+      @{@"node": @{@"__typename": @"RelatedPostsFeedUnit"}}, @{@"node": @{@"__typename": @"ShinyAdUnit"}},
+      @{@"node": @{@"__typename": @"InlineContinuationFeedUnit", @"cursor": @"c"}}
     ]}}}), @"PostInfoById", off);
     NSDictionary *partsRow = nil;
     for (NSDictionary *row in [[RFSchemaDebug shared] snapshot]) if ([row[kRFDebugOp] isEqual:@"Other post page parts"]) partsRow = row;
@@ -520,6 +522,36 @@ int main(void) {
     Check([previewEdges[0][@"node"][@"__typename"] isEqual:@"CellGroup"] && [previewEdges[0][@"node"][@"cells"] count] == 0,
           @"Swap whole-post cards with a keyword for an empty card");
     Check([previewEdges[1][@"node"][@"__typename"] isEqual:@"PostPreviewComponent"], @"Keep whole-post cards without keywords");
+
+    // Posts in a FeedCollectionComponent, a short list in one card
+    NSDictionary *(^Item)(NSString *, NSString *, NSString *, BOOL) = ^(NSString *postId, NSString *title, NSString *url, BOOL isNsfw) {
+      return @{@"__typename": @"CompactFeedPostCollectionItem", @"id": postId,
+               @"post": @{@"__typename": @"SubredditPost", @"id": postId, @"title": title, @"url": url, @"isNsfw": @(isNsfw),
+                          @"isSelfPost": @([url containsString:@"reddit.com"]), @"isScoreHidden": @NO, @"score": @5}};
+    };
+    NSDictionary *plainItem = Item(@"t3_l1", @"Hi", @"https://www.reddit.com/r/a/1", NO);
+    NSDictionary *wordItem = Item(@"t3_l2", @"My Tesla", @"https://www.reddit.com/r/a/2", NO);
+    NSDictionary *nsfwItem = Item(@"t3_l3", @"Hello", @"https://www.reddit.com/r/a/3", YES);
+    NSDictionary *siteItem = Item(@"t3_l4", @"News", @"https://www.example.com/story", NO);
+    NSDictionary *(^Listed)(NSArray *) = ^(NSArray *items) {
+      return Feed(@[@{@"__typename": @"FeedCollectionComponent", @"id": @"list", @"header": @{@"title": @"More"}, @"items": items}]);
+    };
+    NSDictionary *(^ListAfter)(NSArray *, RFPrefs) = ^NSDictionary *(NSArray *items, RFPrefs prefs) {
+      return Filter(Listed(items), @"HomeFeedSdui", prefs)[@"data"][@"homeV3"][@"elements"][@"edges"][0][@"node"];
+    };
+    NSArray *allItems = @[plainItem, wordItem, nsfwItem, siteItem];
+    Check([Filter(Listed(allItems), @"HomeFeedSdui", off) isEqual:Listed(allItems)], @"Leave a list of posts alone with the filters off");
+    Check([ListAfter(allItems, keywords)[@"items"] isEqual:(@[plainItem, nsfwItem, siteItem])], @"Take posts with a keyword out of a list");
+    Check([ListAfter(allItems, nsfw)[@"items"] isEqual:(@[plainItem, wordItem, siteItem])], @"Take NSFW posts out of a list");
+    NSDictionary *emptyList = ListAfter(@[wordItem], keywords);
+    Check([emptyList[@"__typename"] isEqual:@"CellGroup"] && [emptyList[@"cells"] count] == 0, @"Swap a list with nothing left for an empty card");
+    RFPrefs listScores = off;
+    listScores.scores = YES;
+    Check([ListAfter(allItems, listScores)[@"items"][0][@"post"][@"isScoreHidden"] isEqual:@YES], @"Hide scores in a list");
+    RFSetFilterKeywords(@[@"site:example.com", @"site:reddit.com"]);
+    Check([ListAfter(allItems, keywords)[@"items"] isEqual:(@[plainItem, wordItem, nsfwItem])], @"Website rules work in a list, but not on text posts");
+    RFSetFilterKeywords(@[@"tesla"]);
+
     NSDictionary *noMatch = @{@"data": @{@"postsInfoByIds": @[@{@"id": @"t3_a", @"content": @{@"markdown": @"Fine"}}]}};
     Check(RFFeedHidingFullTextMatches(Data(bodyFeed), Data(noMatch), keywords) == nil, @"Leave the page alone when nothing matches");
     NSDictionary *linked = @{@"data": @{@"postsInfoByIds": @[
@@ -600,6 +632,9 @@ int main(void) {
         @"typeHint": @"EMBED",
         @"video": @{@"url": link},
         @"download": @{@"url": @"https://packaged-media.redd.it/x/dl.mp4"},
+        @"packagedMedia": @{
+          @"muxedMp4s": @{@"high": @{@"url": @"https://packaged-media.redd.it/x/muxed-high.mp4"}, @"low": @{@"url": @"https://packaged-media.redd.it/x/muxed-low.mp4"}},
+          @"playbackMp4s": @{@"permutations": @[@{@"source": @{@"url": @"https://packaged-media.redd.it/x/m2-res_844p.mp4", @"dimensions": @{@"width": @480}}}]}},
         @"streaming": @{@"hlsUrl": @"https://v.redd.it/x/HLSPlaylist.m3u8", @"isGif": @YES, @"scrubberMediaUrl": @"https://v.redd.it/x/CMAF_96.mp4"}}};
     };
     NSDictionary *redgifsDetails = @{@"data": @{@"postsInfoByIds": @[
@@ -627,6 +662,11 @@ int main(void) {
       Check([media[@"streaming"][@"hlsUrl"] isEqual:sound] && [media[@"streaming"][@"isGif"] isEqual:@YES],
             @"Play RedGIFs' own video, still looping like a GIF");
       Check([media[@"download"][@"url"] isEqual:sound], @"Save the version with sound");
+      NSDictionary *packaged = media[@"packagedMedia"];
+      Check([packaged[@"muxedMp4s"][@"high"][@"url"] isEqual:sound] && [packaged[@"muxedMp4s"][@"low"][@"url"] isEqual:sound] &&
+                [packaged[@"playbackMp4s"][@"permutations"][0][@"source"][@"url"] isEqual:sound] &&
+                [packaged[@"playbackMp4s"][@"permutations"][0][@"source"][@"dimensions"][@"width"] isEqual:@480],
+            @"Point Reddit's packaged MP4s at RedGIFs' own video too");
       Check([media[@"streaming"][@"scrubberMediaUrl"] hasPrefix:@"https://v.redd.it"], @"Keep Reddit's scrubbing previews");
     }
     Check([swappedPosts[1][@"media"][@"streaming"][@"hlsUrl"] hasPrefix:@"https://v.redd.it"], @"Keep Reddit's version when RedGIFs had nothing");

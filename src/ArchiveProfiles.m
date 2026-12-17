@@ -489,8 +489,8 @@ NSSet<NSString *> *RFArchiveGonePosts(NSData *details, NSArray<NSString *> *cand
     // Removed, or deleted: on its author's own profile, a post without an author is one they deleted.
     // Anything else was left out for another reason (a filter, or its author hiding it). So is a post
     // missing from the answer, which can be one Reddit won't show here, such as an NSFW one.
-    if ([post[@"removedByCategory"] isKindOfClass:NSString.class] ||
-        (![post[@"authorInfo"] isKindOfClass:NSDictionary.class] && ![errored containsIndex:i]))
+    if ([post[@"removedByCategory"] isKindOfClass:NSString.class] || [post[@"__typename"] isEqual:@"DeletedSubredditPost"] ||
+        (post[@"authorInfo"] == NSNull.null && ![errored containsIndex:i]))
       [gone addObject:name];
   }
   // Reddit leaves some removed posts out of its answer altogether: those count when the archive saw
@@ -634,9 +634,9 @@ NSArray<NSString *> *RFArchiveMissingProfileComments(NSArray<NSDictionary *> *ar
   return missing.array;
 }
 
-// LiveCommentsByIds, as Reddit 2026.48 knows it (tests/reddit-contract.txt checks a new build still has it).
+// LiveCommentsByIds, as Reddit 2026.50 knows it (tests/reddit-contract.txt checks a new build still has it).
 static NSString *const kRFCommentsByIdsOperation = @"LiveCommentsByIds";
-static NSString *const kRFCommentsByIdsHash = @"293c23bcb819d5563b2108135176cd70dfd89132e606073c242d9290babcdaba";
+static NSString *const kRFCommentsByIdsHash = @"ecd96abad506de4d8e7d2e7173ae27eb128874e39fb6d4b31a07c043fc570dbf";
 
 NSURLRequest *RFArchiveCommentsByIdsRequest(NSURLRequest *signedIn, NSArray<NSString *> *ids) {
   if (!signedIn || !ids.count) return nil;

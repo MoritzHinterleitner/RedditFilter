@@ -13,17 +13,20 @@
 // LinkPanel.x hooks Reddit's player, which isn't part of this test.
 void RFSetHideLinkPanel(BOOL hide) {}
 void RFSetHideRefreshPill(BOOL hide) {}
+void RFSetHideNotificationsPrompt(BOOL hide) {}
 void RFSetStartOnFollowing(BOOL start) {}
 NSString *RFFollowingAddedSort(NSString **time) { return nil; }
 // FeedPosition.x hooks Reddit's scene delegate, which isn't part of this test.
 void RFSetKeepFeedPosition(BOOL keep) {}
 // PostPageFeed.x hides part of Reddit's post page, which isn't part of this test.
 void RFSetHidePostPageFeed(BOOL hide) {}
+void RFProfileCommentsNoteRequest(void) {}
 // ScreenRestore.x reopens Reddit's screens, which isn't part of this test.
 void RFSetRestoreScreens(BOOL restore) {}
 void RFSetRestoreOptions(BOOL afterSwipe, NSInteger hours) {}
 BOOL RFScreenRestoreWantsComments(void) { return NO; }
-NSData *RFScreenRestoreCommentsPage(NSURLRequest *request, NSData *page) { return nil; }
+NSData *RFScreenRestoreCommentsPage(NSURLRequest *request, NSData *page, unsigned generation) { return nil; }
+unsigned RFScreenRestoreCommentsGeneration(void) { return 0; }
 NSData *RFScreenRestoreSearchPage(NSURLRequest *request, NSData *page, unsigned generation, unsigned long long order) { return nil; }
 unsigned long long RFScreenRestoreNextSearchOrder(void) { return 0; }
 unsigned RFScreenRestoreSearchGeneration(void) { return 0; }
@@ -43,7 +46,6 @@ NSDictionary *RFArchiveDeletedPostCommunity(NSData *data) { return nil; }
 NSDictionary *RFArchiveLivePostTemplate(NSData *data, NSString *communityId) { return nil; }
 void RFArchiveFetchCommunityPosts(NSString *community, void (^completion)(NSArray *names)) { completion(nil); }
 void RFArchiveFetch(NSArray<NSString *> *names, void (^completion)(NSDictionary *found)) { completion(@{}); }
-void RFArchiveSetBadgeIcon(NSString *url) {}
 void RFArchiveFetchUserPage(NSString *kind, NSString *username, double after, double before, NSUInteger limit, void (^completion)(NSArray *items)) { completion(nil); }
 // Hidden profiles fill profiles from the archive (ArchiveProfiles.m), which isn't part of this test.
 NSDictionary *RFArchiveRequestVariables(NSURLRequest *request) {
@@ -91,6 +93,7 @@ NSData *RFArchiveCommentsWithRecovered(NSData *data, NSData *recovered) { return
 // Browser login lives in LoginHelper.x, which isn't part of this test.
 NSString *RFPendingWebSession(void) { return nil; }
 void RFClearPendingWebSession(void) {}
+BOOL RFIsBrowserLoginPassword(NSString *password) { return NO; }
 
 // The browser sheet for the app's own login (sideloaded builds): counts how often it's asked and
 // answers with gBrowserSession, as the sheet does, on the main queue.
@@ -139,7 +142,16 @@ static NSArray *(^gRoute)(NSString *operation, NSDictionary *body, NSURL *url);
     bodyData = read;
   }
   NSDictionary *body = bodyData.length ? [NSJSONSerialization JSONObjectWithData:bodyData options:0 error:NULL] : nil;
-  NSArray *reply = gRoute([self.request valueForHTTPHeaderField:@"X-APOLLO-OPERATION-NAME"], body, self.request.URL);
+  NSArray *(^route)(NSString *, NSDictionary *, NSURL *) = gRoute;
+  NSArray *reply = route ? route([self.request valueForHTTPHeaderField:@"X-APOLLO-OPERATION-NAME"], body, self.request.URL) : nil;
+  // A request made before a test sets its route (such as the RedGIFs token fetched ahead of time)
+  // fails like an unreachable server.
+  if (reply.count < 3) {
+    [self.client URLProtocol:self didFailWithError:[NSError errorWithDomain:NSURLErrorDomain
+                                                                       code:NSURLErrorCannotConnectToHost
+                                                                   userInfo:nil]];
+    return;
+  }
   NSData *data = [NSJSONSerialization dataWithJSONObject:reply[2] options:0 error:NULL];
   NSHTTPURLResponse *response = [[NSHTTPURLResponse alloc] initWithURL:self.request.URL
                                                             statusCode:[reply[0] integerValue]
@@ -432,6 +444,34 @@ int main(void) {
     fixed = YES;
     NSDictionary *retried = FetchRedgifs(@[ @"empty" ], NO);
     Check(lookups == 2 && [retried[@"empty"] isEqual:sdOnly], @"Look up again after a response without a usable file");
+
+    // Today's counts for the RedGIFs page: only with "Count videos" on, and each video once per launch.
+    gRoute = ^NSArray *(NSString *operation, NSDictionary *body, NSURL *url) {
+      if ([url.path hasSuffix:@"/auth/temporary"]) return @[ @200, @0.01, @{@"token" : @"t"} ];
+      NSString *identifier = url.path.lastPathComponent;
+      if ([identifier isEqual:@"countdown"]) return @[ @500, @0.01, @{} ];
+      BOOL loud = [identifier isEqual:@"countloud"];
+      return @[ @200, @0.01, @{@"gif" : @{@"hasAudio" : @(loud), @"urls" : @{@"sd" : sdOnly}}} ];
+    };
+    NSArray *countIds = @[ @"countloud", @"countquiet", @"countdown" ];
+    NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
+    [defaults setBool:NO forKey:kRedditFilterRedgifsStats];
+    RFRedgifsClearToday();
+    FetchRedgifs(countIds, NO);
+    RFRedgifsCounts none = RFRedgifsToday();
+    Check(none.played == 0 && none.silent == 0 && none.failed == 0, @"Count nothing while Count videos is off");
+    [defaults setBool:YES forKey:kRedditFilterRedgifsStats];
+    FetchRedgifs(countIds, NO);
+    RFRedgifsCounts counted = RFRedgifsToday();
+    Check(counted.played == 1 && counted.silent == 1 && counted.failed == 1,
+          @"Count played, silent and unanswered RedGIFs videos");
+    FetchRedgifs(countIds, NO); // the same page again, now from the cache (the failure is asked again)
+    RFRedgifsCounts again = RFRedgifsToday();
+    Check(again.played == 1 && again.silent == 1 && again.failed == 1, @"Count each video once per launch");
+    RFRedgifsClearToday();
+    RFRedgifsCounts cleared = RFRedgifsToday();
+    Check(cleared.played == 0 && cleared.failed == 0, @"Forget today's counts when counting is turned off");
+    [defaults setBool:NO forKey:kRedditFilterRedgifsStats];
 
     // Full post text
     SetPrefs(@[ @"tesla" ], NO);

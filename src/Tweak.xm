@@ -13,6 +13,7 @@
 #import "Preferences.h"
 #import "PostPageFeed.h"
 #import "ScreenRestore.h"
+#import "ProfileCommentsRefresh.h"
 #import "TrackerBlock.h"
 #import "Redgifs.h"
 #import "SwipeCollapse.h"
@@ -22,6 +23,7 @@
 #import "SavedPosts.h"
 #import "ArchiveRestore.h"
 #import "ArchiveProfiles.h"
+#import "NotificationsPrompt.h"
 
 #pragma mark - Preferences
 
@@ -58,6 +60,10 @@ extern "C" void RFReloadPreferences(void) {
   prefs.followingSort = [defaults boolForKey:kRedditFilterFollowingSort];
   prefs.classicCommentViewer = [defaults boolForKey:kRedditFilterClassicCommentViewer];
   prefs.gamesTab = [defaults boolForKey:kRedditFilterGamesTab];
+  prefs.bananaCounter = [defaults boolForKey:kRedditFilterBananaCounter];
+  prefs.notificationsPrompt = [defaults boolForKey:kRedditFilterNotificationsPrompt];
+  prefs.communitiesTab = [defaults boolForKey:kRedditFilterCommunitiesTab];
+  prefs.noTranslations = [defaults boolForKey:kRedditFilterTranslations];
   // Hidden during a session, Reddit can save the filtered answer before the next launch.
   if (prefs.gamesTab && ![defaults boolForKey:kRFGamesTabHiddenKey]) [defaults setBool:YES forKey:kRFGamesTabHiddenKey];
   RFSetTrackerBlocking([defaults boolForKey:kRedditFilterBlockTrackers]);
@@ -81,10 +87,18 @@ extern "C" void RFReloadPreferences(void) {
   RFSetDiagnosticsEnabled([defaults boolForKey:kRedditFilterDiagnostics]);
   // Start watching the network now, so the first page already knows whether it's on Wi-Fi.
   if (prefs.redgifsDirect && prefs.redgifsHD && prefs.redgifsHDWiFiOnly) RFRedgifsOnWiFi();
+  // RedGIFs needs a token before the first lookup: fetch it now, not while the first page waits.
+  // Once per launch, so changing other settings doesn't ask again while RedGIFs can't be reached.
+  static BOOL redgifsWarmedUp;
+  if (prefs.redgifsDirect && !redgifsWarmedUp) {
+    redgifsWarmedUp = YES;
+    RFRedgifsWarmUp();
+  }
   RFSetColoredComments([defaults boolForKey:kRedditFilterColoredComments],
                        [defaults boolForKey:kRedditFilterColoredCommentsApollo]);
   RFSetHideLinkPanel([defaults boolForKey:kRedditFilterHideLinkPanel]);
   RFSetHideRefreshPill([defaults boolForKey:kRedditFilterRefreshPill]);
+  RFSetHideNotificationsPrompt(prefs.notificationsPrompt);
   RFSetStartOnFollowing([defaults boolForKey:kRedditFilterStartOnFollowing]);
   RFSetHidePostPageFeed(prefs.recommended); // "From your feed" below a post's comments
   RFSetKeepFeedPosition([defaults boolForKey:kRedditFilterKeepFeedPosition]);
@@ -243,29 +257,11 @@ static void RFDrawArchiveCommunityIcon(void) {
   });
 }
 
-// Show removed posts and comments: the icon of the "Recovered" badge on comments, a white arrow going
-// back on an orange circle, drawn once and handed over as a data: URL (so nothing is downloaded).
-static void RFDrawRecoveredBadgeIcon(void) {
-  static dispatch_once_t once;
-  dispatch_once(&once, ^{
-    UIGraphicsImageRendererFormat *format = [UIGraphicsImageRendererFormat preferredFormat];
-    format.scale = 3;
-    CGRect bounds = CGRectMake(0, 0, 16, 16);
-    UIImage *icon = [[[UIGraphicsImageRenderer alloc] initWithBounds:bounds format:format]
-        imageWithActions:^(UIGraphicsImageRendererContext *context) {
-          [[UIColor colorWithRed:0.85 green:0.23 blue:0 alpha:1] setFill];
-          [[UIBezierPath bezierPathWithOvalInRect:bounds] fill];
-          UIImageSymbolConfiguration *config = [UIImageSymbolConfiguration configurationWithPointSize:9 weight:UIImageSymbolWeightBold];
-          UIImage *arrow = [[UIImage systemImageNamed:@"arrow.counterclockwise" withConfiguration:config]
-              imageWithTintColor:UIColor.whiteColor renderingMode:UIImageRenderingModeAlwaysOriginal];
-          [arrow drawInRect:CGRectMake((16 - arrow.size.width) / 2, (16 - arrow.size.height) / 2, arrow.size.width, arrow.size.height)];
-        }];
-    RFArchiveSetBadgeIcon(RFIconDataURL(icon));
-  });
-}
-
 // Marks the requests RedditFilter makes itself. Kept on the device, never sent.
 static NSString *const kRFOwnRequest = @"RedditFilterOwnRequest";
+// Home's extra first-page fetch (topUpAndFinish): a copy of an earlier request, so its login token can be
+// from before an account switch and mustn't count as the account in use.
+static NSString *const kRFTopUpRequest = @"RedditFilterTopUpRequest";
 
 static NSURLRequest *RFOwnRequest(NSURLRequest *request) {
   NSMutableURLRequest *own = [request mutableCopy];
@@ -482,6 +478,7 @@ static void RFArchiveDeletedPostDecision(NSURLSession *session, NSURLRequest *re
 
 extern "C" NSString *RFPendingWebSession(void);
 extern "C" void RFClearPendingWebSession(void);
+extern "C" BOOL RFIsBrowserLoginPassword(NSString *password);
 extern "C" void RFBrowserLoginWithCredentials(NSString *username, NSString *password,
                                               void (^completion)(NSString *session));
 
@@ -498,7 +495,6 @@ static NSHTTPURLResponse *RFLoginResponse(NSURL *url, NSString *session) {
       }];
 }
 
-#if RF_SIDELOADED
 // Login notes for testing: field names, statuses and Reddit's error codes only, never what was typed.
 #if REDDITFILTER_DEBUG
 #import <os/log.h>
@@ -561,6 +557,7 @@ static BOOL RFLoginCredentials(NSURLRequest **request, NSString **username, NSSt
   return YES;
 }
 
+#if RF_SIDELOADED
 // Whether logging in through reddit.com could get past Reddit refusing the app's password login.
 // Not when it's about the username or password themselves, or too many tries: reddit.com would only
 // say the same, so the app shows Reddit's answer. When unsure, try the browser.
@@ -577,6 +574,17 @@ static BOOL RFBrowserCanHelpWithLogin(NSInteger status, NSData *data) {
   return YES;
 }
 #endif
+
+// Reddit tells its servers with this header whether to machine-translate posts and comments into the
+// app's language ("enabled" or "disabled"). With Translations off, it always says "disabled".
+static NSString *const kRFTranslationsHeader = @"X-Reddit-Translations";
+
+static NSURLRequest *RFRequestWithoutTranslations(NSURLRequest *request) {
+  if (![[request valueForHTTPHeaderField:kRFTranslationsHeader] isEqualToString:@"enabled"]) return request;
+  NSMutableURLRequest *changed = [request mutableCopy];
+  [changed setValue:@"disabled" forHTTPHeaderField:kRFTranslationsHeader];
+  return changed;
+}
 
 // Reddit's API hosts: gql-fed, oauth, and cf.gql-fed, the Cloudflare route that the ios_graphql_uri_v2
 // experiment moves some users onto.
@@ -598,6 +606,16 @@ static BOOL RFIsAPIHost(NSString *host) {
   NSString *webSession = RFPendingWebSession();
   if (webSession && completionHandler && ([host isEqualToString:@"reddit.com"] || [host hasSuffix:@".reddit.com"])) {
     if ([request.URL.path isEqualToString:@"/auth/v2/login/password"]) {
+      // Only the login the browser sheet filled in (its placeholder password): one typed by hand means
+      // that browser login was left, so it's dropped and this one goes to Reddit as usual. (One that
+      // can't be read is still answered, so the placeholder is never sent.)
+      NSString *username = nil, *password = nil;
+      if (RFLoginCredentials(&request, &username, &password) && !RFIsBrowserLoginPassword(password)) {
+        RFClearPendingWebSession();
+        webSession = nil;
+      }
+    }
+    if (webSession && [request.URL.path isEqualToString:@"/auth/v2/login/password"]) {
       NSHTTPURLResponse *response = RFLoginResponse(request.URL, webSession);
       return %orig([NSURLRequest requestWithURL:[NSURL URLWithString:@"data:application/json,%7B%7D"]],
                    ^(NSData *data, NSURLResponse *_, NSError *error) {
@@ -661,6 +679,7 @@ static BOOL RFIsAPIHost(NSString *host) {
   os_unfair_lock_lock(&globalPrefsLock);
   RFPrefs prefs = globalPrefs;
   os_unfair_lock_unlock(&globalPrefsLock);
+  if (prefs.noTranslations && RFIsAPIHost(host)) request = RFRequestWithoutTranslations(request);
   NSString *operation = completionHandler && RFIsAPIHost(host) ? RFOperationName(request) : nil;
 
   // Sort Following: the sorts Reddit's own menu doesn't have are asked for here (FollowingSort.x).
@@ -686,8 +705,16 @@ static BOOL RFIsAPIHost(NSString *host) {
                    });
     }
   }
+  // Pull to refresh on a profile's Comments tab: whether the app asked (ProfileCommentsRefresh.x).
+  if ([operation isEqualToString:@"UserComments"] && ![NSURLProtocol propertyForKey:kRFOwnRequest inRequest:request]) RFProfileCommentsNoteRequest();
   // Keep feed position: every request's login token says whether Reddit's in incognito.
-  if (operation && RFFeedCacheEnabled()) RFFeedCacheNoteRequest(operation, request);
+  if (operation && RFFeedCacheEnabled() && ![NSURLProtocol propertyForKey:kRFTopUpRequest inRequest:request]) {
+    unsigned before = RFFeedCacheGeneration();
+    RFFeedCacheNoteRequest(operation, request);
+    // Another account, or incognito: the comments noted so far are forgotten now, before this request's
+    // own answer is noted (not later on the main queue, which would drop that answer too).
+    if (RFFeedCacheGeneration() != before) RFScreenRestoreForgetComments();
+  }
 
 
   // Restore open community and post (and named feed screens) watches some answers, not just the feeds.
@@ -695,7 +722,8 @@ static BOOL RFIsAPIHost(NSString *host) {
   // Keep feed position: the pages of Home's feeds are kept, and each feed's first page after iOS closed
   // the app starts where you were (FeedCache.m). Wraps the app's handler, so it sees each page as it's
   // finally handed over (filtered, so kept posts aren't filtered or counted twice).
-  if (RFFeedCacheEnabled() && RFFeedCacheKeepsOperation(operation)) {
+  // (Not Home's extra page: it's kept as part of the first page it's added to.)
+  if (RFFeedCacheEnabled() && RFFeedCacheKeepsOperation(operation) && ![NSURLProtocol propertyForKey:kRFTopUpRequest inRequest:request]) {
     void (^appHandler)(NSData *, NSURLResponse *, NSError *) = completionHandler;
     unsigned generation = RFFeedCacheGeneration(); // as it's asked for, with these filters and this account
     completionHandler = ^(NSData *data, NSURLResponse *response, NSError *error) {
@@ -710,8 +738,11 @@ static BOOL RFIsAPIHost(NSString *host) {
   // Restore open community and post: the comments of each post opened, to note where you were in them.
   if (restoreWatches && [operation isEqualToString:@"PostInfoByIdComments"]) {
     void (^appHandler)(NSData *, NSURLResponse *, NSError *) = completionHandler;
+    // An answer asked for before another account, incognito or a filter change isn't noted.
+    unsigned generation = RFFeedCacheGeneration(), commentsGeneration = RFScreenRestoreCommentsGeneration();
     completionHandler = ^(NSData *data, NSURLResponse *response, NSError *error) {
-      if (RFIsOK(response, error)) RFScreenRestoreCommentsPage(request, data);
+      if (RFIsOK(response, error) && RFFeedCacheGeneration() == generation)
+        RFScreenRestoreCommentsPage(request, data, commentsGeneration);
       appHandler(data, response, error);
     };
   }
@@ -744,7 +775,6 @@ static BOOL RFIsAPIHost(NSString *host) {
   if (prefs.archiveRestore && !ownRequest &&
       ([operation isEqualToString:@"PostInfoByIdComments"] || [operation isEqualToString:@"PostInfoById"] ||
        [operation isEqualToString:@"FeedPostDetailsByIds"])) {
-    RFDrawRecoveredBadgeIcon();
     NSDictionary *commentVariables = RFArchiveRequestVariables(request);
     BOOL firstCommentsPage = ![commentVariables[@"after"] isKindOfClass:NSString.class] && ![commentVariables[@"cursor"] isKindOfClass:NSString.class];
     NSURLSession *session = self;
@@ -760,11 +790,16 @@ static BOOL RFIsAPIHost(NSString *host) {
       NSString *deletedName = [missing containsObject:community[@"post"]] ? community[@"post"] : nil;
       dispatch_group_t group = dispatch_group_create();
       __block NSDictionary *found = nil, *deletedCopy = nil, *livePost = nil;
-      dispatch_group_enter(group);
-      RFArchiveFetch(missing, ^(NSDictionary *archived) {
-        found = archived;
-        dispatch_group_leave(group);
-      });
+      // The deleted post is looked up by the shared decision, so not asked for twice.
+      NSMutableArray *others = [missing mutableCopy];
+      if (deletedName) [others removeObject:deletedName];
+      if (others.count) {
+        dispatch_group_enter(group);
+        RFArchiveFetch(others, ^(NSDictionary *archived) {
+          found = archived;
+          dispatch_group_leave(group);
+        });
+      }
       if (deletedName) {
         dispatch_group_enter(group);
         RFArchiveDeletedPostDecision(session, request, data, deletedName, community, ^(NSDictionary *copy, NSDictionary *post) {
@@ -784,7 +819,7 @@ static BOOL RFIsAPIHost(NSString *host) {
         NSData *restored = RFArchiveRestoredPostPage(data, found, firstCommentsPage, livePost, [operation isEqualToString:@"PostInfoById"]);
         // Diagnostics: how many came back (what's still missing after doesn't count).
         if (restored && RFDiagnosticsEnabled()) {
-          NSUInteger before = RFArchiveMissingNames(data).count, after = RFArchiveMissingNames(restored).count;
+          NSUInteger before = missing.count, after = RFArchiveMissingNames(restored).count;
           RFArchiveNote(RFArchiveEventRestored, before > after ? before - after : 0);
         }
         // What came back hasn't been through the filters (keywords, hidden scores and the rest).
@@ -1132,6 +1167,8 @@ static BOOL RFIsAPIHost(NSString *host) {
   if ([operation isEqualToString:@"FeedPostDetailsByIds"]) RFRememberPostDetailsRequest(request);
 
   NSURLSession *session = self;
+  // As this was asked for: Home's extra page is only fetched (and added) for the same account.
+  unsigned askedGeneration = RFFeedCacheGeneration();
   void (^filteringHandler)(NSData *, NSURLResponse *, NSError *) =
       ^(NSData *data, NSURLResponse *response, NSError *error) {
         if (!error && data.length) {
@@ -1180,13 +1217,18 @@ static BOOL RFIsAPIHost(NSString *host) {
           @synchronized(lock) {
             if (delivered) return; // the deadline already handed the page over
           }
-          NSURLRequest *topUp = RFFeedTopUpRequest(request, firstPage);
+          NSMutableURLRequest *topUp = RFFeedCacheGeneration() == askedGeneration
+                                           ? [RFFeedTopUpRequest(request, firstPage) mutableCopy]
+                                           : nil; // another account or incognito since: not with this one's token
           if (!topUp) return deliver(firstPage);
+          [NSURLProtocol setProperty:@YES forKey:kRFTopUpRequest inRequest:topUp];
           progress(firstPage);
           // Goes through this hook too, so the extra page is filtered as well.
           [[session dataTaskWithRequest:topUp
                       completionHandler:^(NSData *nextData, NSURLResponse *nextResponse, NSError *nextError) {
-                        NSData *merged = RFIsOK(nextResponse, nextError) ? RFMergedFeedPages(firstPage, nextData) : nil;
+                        NSData *merged = RFIsOK(nextResponse, nextError) && RFFeedCacheGeneration() == askedGeneration
+                                             ? RFMergedFeedPages(firstPage, nextData)
+                                             : nil;
                         deliver(merged ?: firstPage);
                       }] resume];
         };
@@ -1339,6 +1381,70 @@ static void RFApplyGamesTabSwitch(BOOL hide) {
   else [defaults removeObjectForKey:kRFGamesTabHiddenKey];
 }
 
+#pragma mark - Banana Counter
+
+// Reddit's Banana Counter is a Live Activity that counts the posts you view, shown on the Lock Screen and in
+// the Dynamic Island. Reddit turns it on from its own settings (bananaCounterEnabled in AccountSettings-<name>)
+// and checks it only through this getter, together with the system Live Activities switch. Answering no stops
+// a new one starting, but Reddit only ends one already showing when its own switch is turned off, so that is
+// turned off too, once.
+@interface NSObject (RFBananaCounter)
+- (void)setIsBananaCounterOn:(BOOL)on;
+@end
+
+%group BananaCounter
+
+%hook AccountSettings
+- (BOOL)isBananaCounterOn {
+  BOOL on = %orig;
+  if (!on || !globalPrefs.bananaCounter) return on;
+  static BOOL turningOff;
+  if (!turningOff && [self respondsToSelector:@selector(setIsBananaCounterOn:)]) {
+    turningOff = YES;
+    dispatch_async(dispatch_get_main_queue(), ^{
+      [self setIsBananaCounterOn:NO];
+      turningOff = NO;
+    });
+  }
+  return NO;
+}
+%end
+
+%end
+
+#pragma mark - Communities tab
+
+// Reddit puts a Communities tab in the tab bar for accounts it doesn't give Reddit Answers (in neither the
+// answers_geo_allow_list nor the answers_locale_allow_list experiment). Taken out here as the tab bar gets
+// its view controllers. Reddit finds its tabs by view controller, not position, so switching to Inbox or You
+// and their badges still line up.
+static NSString *const kRFCommunitiesTabIdentifier = @"reddit_tab_bar__browse_button";
+
+static NSArray *RFTabsWithoutCommunities(NSArray *controllers) {
+  if (!globalPrefs.communitiesTab) return controllers;
+  NSIndexSet *found = [controllers indexesOfObjectsPassingTest:^BOOL(id controller, NSUInteger index, BOOL *stop) {
+    return [controller isKindOfClass:UIViewController.class] &&
+           [((UIViewController *)controller).tabBarItem.accessibilityIdentifier isEqualToString:kRFCommunitiesTabIdentifier];
+  }];
+  if (!found.count || found.count == controllers.count) return controllers;
+  NSMutableArray *kept = [controllers mutableCopy];
+  [kept removeObjectsAtIndexes:found];
+  return kept;
+}
+
+%group CommunitiesTab
+
+%hook MainTabBarController
+- (void)setViewControllers:(NSArray *)controllers {
+  %orig(RFTabsWithoutCommunities(controllers));
+}
+- (void)setViewControllers:(NSArray *)controllers animated:(BOOL)animated {
+  %orig(RFTabsWithoutCommunities(controllers), animated);
+}
+%end
+
+%end
+
 #pragma mark - Swift model and UI hooks
 
 %group SwiftClasses
@@ -1411,6 +1517,7 @@ static void RFArchiveObserve(RFArchiveEvent event, NSUInteger count) {
     kRedditFilterRedgifsDirect : @NO,
     kRedditFilterRedgifsHD : @NO,
     kRedditFilterRedgifsHDWiFiOnly : @YES,
+    kRedditFilterRedgifsStats : @NO,
     kRedditFilterColoredComments : @NO,
     kRedditFilterColoredCommentsApollo : @NO,
     kRedditFilterHideLinkPanel : @NO,
@@ -1426,6 +1533,14 @@ static void RFArchiveObserve(RFArchiveEvent event, NSUInteger count) {
     kRedditFilterBlockTrackers : @NO,
     kRedditFilterClassicCommentViewer : @NO,
     kRedditFilterGamesTab : @NO,
+    kRedditFilterBananaCounter : @NO,
+    kRedditFilterNotificationsPrompt : @NO,
+    kRedditFilterCommunitiesTab : @NO,
+    kRedditFilterTranslations : @NO,
+    kRedditFilterSideMenuRecent : @NO,
+    kRedditFilterSideMenuGames : @NO,
+    kRedditFilterSideMenuResources : @NO,
+    kRedditFilterSideMenuRedditPro : @NO,
   }];
   RFReloadPreferences();
   RFApplyGamesTabSwitch(globalPrefs.gamesTab);
@@ -1433,4 +1548,8 @@ static void RFArchiveObserve(RFArchiveEvent event, NSUInteger count) {
 
   %init;
   %init(SwiftClasses, Post = CoreClass(@"Post"), Comment = CoreClass(@"Comment"));
+  Class accountSettings = objc_getClass("_TtC15AccountSettings15AccountSettings"); // AccountSettings.AccountSettings
+  if (class_getInstanceMethod(accountSettings, @selector(isBananaCounterOn))) %init(BananaCounter, AccountSettings = accountSettings);
+  Class mainTabBar = objc_getClass("_TtC10MainTabBar24MainTabBarControllerImpl"); // MainTabBar.MainTabBarControllerImpl
+  if (mainTabBar) %init(CommunitiesTab, MainTabBarController = mainTabBar);
 }

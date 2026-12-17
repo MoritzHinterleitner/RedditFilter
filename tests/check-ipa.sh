@@ -7,7 +7,7 @@
 #    server addresses, URLSession calls, networking experiments, ad types/fields, the places they're
 #    asked for and the fields of feed and search cards. Anything new or gone is listed for review.
 #    --update saves this build as the new baseline once reviewed.
-# 3. Runs tests/run.sh, then tests/run-sim.sh with every GraphQL/OAuth address found, so the real
+# 3. Runs tests/run.sh (with Reddit's own strings for the notifications prompt), then tests/run-sim.sh with every GraphQL/OAuth address found, so the real
 #    network hook is checked against each one (needs a booted simulator; skipped otherwise).
 set -eu
 cd "$(dirname "$0")/.."
@@ -44,7 +44,8 @@ fail() { echo "FAIL: $*"; failed=1; }
 section=
 while read -r line; do
   case $line in '' | '#'*) continue ;; '['*) section=$line; continue ;; esac
-  if grep -qF -- "$line" "$work/strings"; then
+  # Exported Swift symbols aren't plain strings in device builds; Reddit's own imports list them.
+  if grep -qF -- "$line" "$work/strings" || grep -qF -- "$line" "$work/imports"; then
     [ "$section" = "[legacy]" ] && echo "legacy name still present: $line"
   else
     [ "$section" = "[required]" ] && fail "$line is gone (see tests/reddit-contract.txt)"
@@ -66,10 +67,8 @@ done <tests/reddit-contract.txt
   python3 tests/graphql-ads.py "$work/strings"
 } >"$work/baseline"
 
-if [ "$update" = "--update" ]; then
-  cp "$work/baseline" tests/reddit-baseline.txt
-  echo "Saved as tests/reddit-baseline.txt"
-else
+# With --update, the baseline is replaced at the end, and only if every check passed.
+if [ "$update" != "--update" ]; then
   section_of() { sed -n "/^\[$2\]/,/^\[/p" "$1" | grep -v '^\['; }
   base=$(head -1 tests/reddit-baseline.txt | sed 's/^# //; s/\. Regenerate.*//')
   for section in hosts url-session network-experiments ad-schema ad-locations feed-fields; do
@@ -92,15 +91,26 @@ fi
 
 # 3. The filter's own tests, then the real hook against every API address in this build
 echo
-tests/run.sh || fail "JSON filter tests (see above)"
+RF_REDDIT_APP=$app tests/run.sh || fail "JSON filter tests (see above)"
 hosts=$(sed -n '/^\[hosts\]/,/^\[/p' "$work/baseline" | grep -E '(^|\.|-)(gql|graphql|oauth)' | paste -sd, -)
 echo
 echo "API addresses: $hosts"
+skipped=
 if xcrun simctl list devices booted 2>/dev/null | grep -q Booted; then
   SIMCTL_CHILD_RF_API_HOSTS=$hosts tests/run-sim.sh || fail "network tests (see above)"
 else
   echo "No booted simulator: skipped the network tests. Boot one and run again."
+  skipped=" (network tests skipped: no booted simulator)"
 fi
 
 echo
-if [ $failed = 0 ]; then echo "Check passed. Review anything listed above."; else echo "Check failed."; exit 1; fi
+if [ $failed != 0 ]; then
+  [ "$update" = "--update" ] && echo "Baseline not updated."
+  echo "Check failed."
+  exit 1
+fi
+if [ "$update" = "--update" ]; then
+  cp "$work/baseline" tests/reddit-baseline.txt
+  echo "Saved as tests/reddit-baseline.txt"
+fi
+echo "Check passed$skipped. Review anything listed above."

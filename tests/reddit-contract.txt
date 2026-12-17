@@ -22,6 +22,7 @@ adPayload
 AdPost
 CellGroup
 RelatedAnswersFeedUnit
+RelatedPostsFeedUnit
 CommunityRecommendationsUnitCell
 # Long pressing the sidebar button opens RedditFilter
 reddit_community__community_drawer__bar_button
@@ -33,7 +34,7 @@ isScoreHidden
 isInitiallyCollapsed
 recommendationContext
 # Saved full-post request (JSONFilter.m)
-a897adf7a4f3fe354e7d9800b7f07e7d1fb9c5cd3ad5a0c854bbed361c6ec1d4
+1132d4d8ebafddf39954cdadcde486c98b5745658af005708ca5bb9a662726e1
 # Comment thread lines (ColoredComments.x)
 _TtC21PDP_CommentSheet_Impl15VerticalDivider
 _TtC63Components_CommentTreeItem_CommentTreeItemPresentation_Internal30CommentTreeItemVerticalDivider
@@ -43,6 +44,13 @@ FBPCommentSheetAdapterView
 # Keep feed position (FeedPosition.x)
 _TtC6Reddit13SceneDelegate
 _TtC8SliceKit18ListCollectionView
+# Pull to refresh on a profile's Comments tab (ProfileCommentsRefresh.x)
+_TtC15Profiles_Legacy25CommentListViewController
+listingStateController:didPullToRefresh:
+majorContentScrollView
+BaseCollectionView
+_TtC8PagedTab11SegmentItem
+$s6Apollo14CachePolicy_v1O7defaultACvpZ
 # Reopen screens (ScreenRestore.x)
 _TtC9Home_Impl41PerFeedScreenviewHomeScreenViewController
 _TtC18Subreddit_Internal29SubredditScreenViewController
@@ -140,7 +148,6 @@ authorInfo
 redditHandleInfo
 SubredditPost
 authorCommunityBadge
-AchievementBadge
 # Hidden profiles (ArchiveProfiles.m): the hidden-profile banner, the Comments tab, and the post card cells built
 UserComments
 redditorInfoByName
@@ -156,11 +163,40 @@ postsInfoByIds
 # ...and deleted comments on profiles: the comments lookup RedditFilter asks with (it has to be the app's own
 # persisted query, so its hash), and its query (the answer's field name is too short to find as text)
 LiveCommentsByIds
-293c23bcb819d5563b2108135176cd70dfd89132e606073c242d9290babcdaba
+ecd96abad506de4d8e7d2e7173ae27eb128874e39fb6d4b31a07c043fc570dbf
 LiveCommentsByIdsQuery
 # ...and a post its author deleted, made whole on its own page from a live post of its community
 outboundLink
 isArchived
+# Banana Counter switch (Tweak.xm): Reddit's own setting for the Live Activity
+_TtC15AccountSettings15AccountSettings
+isBananaCounterOn
+setIsBananaCounterOn:
+# Communities tab switch (Tweak.xm): the tab bar controller (the tab's ID, reddit_tab_bar__browse_button, is
+# put together at runtime, so it can't be checked here)
+_TtC10MainTabBar24MainTabBarControllerImpl
+# Translations off (Tweak.xm): the header that asks for machine-translated posts and comments
+X-Reddit-Translations
+# Side menu sections hidden (SideMenuSections.x): the sections' type (matched whatever module it's in) and
+# two of its cases
+CommunityDrawerViewSection
+gamesOnReddit
+redditPro
+
+# Notifications prompt (NotificationsPrompt.x): the strings that tell Reddit's alerts apart, where
+# they're kept, and the full-screen version with its "Not now" action
+RedditAppAssetsBundle
+Notifications_AssetsBundle
+.keys.json.lzfse
+.values.json.lzfse
+prompt.title.regularStyle.text
+prompt.body.regularStyle.text
+prompt.denyButton.title
+reprompt.generic.title
+reprompt.fiveSessions.text1
+_TtC45Notifications_NotificationsPrompting_Internal31RequestPermissionViewController
+Notifications_NotificationsPrompting_Internal.RequestPermissionViewController
+cancelButtonAction
 
 [legacy]
 # Before Reddit 2026.46

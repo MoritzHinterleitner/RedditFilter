@@ -5,6 +5,7 @@
 
 #import "RFBackup.h"
 #import "PreferenceKeys.h"
+#import "Redgifs.h"
 #import "RFStats.h"
 #import <math.h>
 
@@ -40,6 +41,7 @@ static NSString *const kRFBackupSettingKeys[] = {
     kRedditFilterRedgifsDirect,
     kRedditFilterRedgifsHD,
     kRedditFilterRedgifsHDWiFiOnly,
+    kRedditFilterRedgifsStats,
     kRedditFilterColoredComments,
     kRedditFilterColoredCommentsApollo,
     kRedditFilterHideLinkPanel,
@@ -55,15 +57,23 @@ static NSString *const kRFBackupSettingKeys[] = {
     kRedditFilterArchiveProfiles,
     kRedditFilterClassicCommentViewer,
     kRedditFilterGamesTab,
+    kRedditFilterCommunitiesTab,
+    kRedditFilterBananaCounter,
+    kRedditFilterNotificationsPrompt,
+    kRedditFilterTranslations,
+    kRedditFilterSideMenuRecent,
+    kRedditFilterSideMenuGames,
+    kRedditFilterSideMenuResources,
+    kRedditFilterSideMenuRedditPro,
 };
 static const NSInteger kRFBackupSettingKeyCount = sizeof(kRFBackupSettingKeys) / sizeof(kRFBackupSettingKeys[0]);
 
 @interface RFBackupSummary ()
-@property(nonatomic, copy) NSDictionary<NSString *, NSNumber *> *settings;
+@property(nonatomic, readwrite, copy) NSDictionary<NSString *, NSNumber *> *settings;
 @property(nonatomic, copy) NSArray<NSString *> *keywords;
 @property(nonatomic, copy) NSDictionary *stats;
-@property(nonatomic) BOOL hasKeywords;
-@property(nonatomic) BOOL hasStats;
+@property(nonatomic, readwrite) BOOL hasKeywords;
+@property(nonatomic, readwrite) BOOL hasStats;
 @property(nonatomic, readwrite) NSDate *exportedAt;
 @property(nonatomic, readwrite) NSUInteger settingCount;
 @property(nonatomic, readwrite) NSUInteger keywordCount;
@@ -288,6 +298,9 @@ BOOL RFBackupApply(RFBackupSummary *summary, NSUserDefaults *defaults, NSError *
     else [defaults setBool:summary.settings[key].boolValue forKey:key];
   }
   if (summary.hasKeywords) [defaults setObject:summary.keywords forKey:kRedditFilterKeywords];
+
+  // Counting may have been turned off by the import: forget today's RedGIFs counts, as the switch does.
+  if (![defaults boolForKey:kRedditFilterRedgifsStats]) [defaults removeObjectForKey:kRFRedgifsTodayKey];
 
   // Swiping needs a side, just as when the switches are changed by hand.
   if (![defaults boolForKey:kRedditFilterSwipeLeftToCollapse] &&

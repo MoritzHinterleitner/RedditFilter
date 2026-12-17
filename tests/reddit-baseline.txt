@@ -1,4 +1,4 @@
-# Reddit 2026.48.0 (681739). Regenerate with: tests/check-ipa.sh <ipa> --update
+# Reddit 2026.50.0 (688210). Regenerate with: tests/check-ipa.sh <ipa> --update
 [hosts]
 accounts.reddit.com
 ads-api.reddit.com
@@ -59,6 +59,7 @@ ios_fbp_performance_gql_m1
 ios_gate_pdp_graphql_debug_logging
 ios_gql_normalized_cache_record_threshold_ratio
 ios_gql_preconnect_cloudflare_warming
+ios_gql_preconnect_post_di
 ios_gql_preconnect_session_outcome_count
 ios_gql_preconnect_session_reuse
 ios_gql_unpersisted_operation_reporting
@@ -77,6 +78,7 @@ ios_reddit_service_multipath_handover
 ios_reddit_url_session_adaptive_request_queue
 ios_reddit_url_session_api_gateway_migration
 ios_reddit_url_session_penalty_box_expiration
+ios_reddit_url_session_share_url_priority
 ios_reporting_typed_graphql_responses
 ios_search_graphql_resolver_v2_serp
 ios_search_graphql_resolver_v2_typeahead
@@ -92,6 +94,7 @@ ios_unused_graphql_fields
 ios_url_session_migrations
 ios_url_session_network_path_did_change_ks
 ios_url_session_waits_for_connectivity
+ios_vdr_assume_http3
 ios_video_fbp_typed_graphql_responses
 gql_error
 gql_failure_response
@@ -305,6 +308,44 @@ CrossPostCell crosspostCellFragment: id
 CrossPostCell crosspostCellFragment: innerPost
 CrossPostCell crosspostCellFragment: innerPost > ...cellGroupInnerFragment
 CrossPostCell crosspostCellFragment: innerPostType @include(if:$includeRepostInnerPostType)
+FeedCollectionComponent feedCollectionComponentFragment: header
+FeedCollectionComponent feedCollectionComponentFragment: header > action
+FeedCollectionComponent feedCollectionComponentFragment: header > action > destination
+FeedCollectionComponent feedCollectionComponentFragment: header > action > destination > <FollowingFeedDestination>
+FeedCollectionComponent feedCollectionComponentFragment: header > action > destination > <FollowingFeedDestination> > id
+FeedCollectionComponent feedCollectionComponentFragment: header > title
+FeedCollectionComponent feedCollectionComponentFragment: id
+FeedCollectionComponent feedCollectionComponentFragment: items
+FeedCollectionComponent feedCollectionComponentFragment: items > <CompactFeedPostCollectionItem>
+FeedCollectionComponent feedCollectionComponentFragment: items > <CompactFeedPostCollectionItem> > post
+FeedCollectionComponent feedCollectionComponentFragment: items > <CompactFeedPostCollectionItem> > post > <SubredditPost>
+FeedCollectionComponent feedCollectionComponentFragment: items > <CompactFeedPostCollectionItem> > post > <SubredditPost> > gallery
+FeedCollectionComponent feedCollectionComponentFragment: items > <CompactFeedPostCollectionItem> > post > <SubredditPost> > gallery > items
+FeedCollectionComponent feedCollectionComponentFragment: items > <CompactFeedPostCollectionItem> > post > <SubredditPost> > gallery > items > id
+FeedCollectionComponent feedCollectionComponentFragment: items > <CompactFeedPostCollectionItem> > post > <SubredditPost> > media
+FeedCollectionComponent feedCollectionComponentFragment: items > <CompactFeedPostCollectionItem> > post > <SubredditPost> > media > typeHint
+FeedCollectionComponent feedCollectionComponentFragment: items > <CompactFeedPostCollectionItem> > post > <SubredditPost> > subreddit
+FeedCollectionComponent feedCollectionComponentFragment: items > <CompactFeedPostCollectionItem> > post > <SubredditPost> > subreddit > id
+FeedCollectionComponent feedCollectionComponentFragment: items > <CompactFeedPostCollectionItem> > post > <SubredditPost> > subreddit > name
+FeedCollectionComponent feedCollectionComponentFragment: items > <CompactFeedPostCollectionItem> > post > <SubredditPost> > subreddit > styles
+FeedCollectionComponent feedCollectionComponentFragment: items > <CompactFeedPostCollectionItem> > post > <SubredditPost> > subreddit > styles > icon
+FeedCollectionComponent feedCollectionComponentFragment: items > <CompactFeedPostCollectionItem> > post > <SubredditPost> > thumbnail
+FeedCollectionComponent feedCollectionComponentFragment: items > <CompactFeedPostCollectionItem> > post > <SubredditPost> > thumbnail > url
+FeedCollectionComponent feedCollectionComponentFragment: items > <CompactFeedPostCollectionItem> > post > commentCount
+FeedCollectionComponent feedCollectionComponentFragment: items > <CompactFeedPostCollectionItem> > post > createdAt
+FeedCollectionComponent feedCollectionComponentFragment: items > <CompactFeedPostCollectionItem> > post > crosspostRoot
+FeedCollectionComponent feedCollectionComponentFragment: items > <CompactFeedPostCollectionItem> > post > id
+FeedCollectionComponent feedCollectionComponentFragment: items > <CompactFeedPostCollectionItem> > post > isNsfw
+FeedCollectionComponent feedCollectionComponentFragment: items > <CompactFeedPostCollectionItem> > post > isScoreHidden
+FeedCollectionComponent feedCollectionComponentFragment: items > <CompactFeedPostCollectionItem> > post > isSelfPost
+FeedCollectionComponent feedCollectionComponentFragment: items > <CompactFeedPostCollectionItem> > post > isSpoiler
+FeedCollectionComponent feedCollectionComponentFragment: items > <CompactFeedPostCollectionItem> > post > score
+FeedCollectionComponent feedCollectionComponentFragment: items > <CompactFeedPostCollectionItem> > post > title
+FeedCollectionComponent feedCollectionComponentFragment: items > <CompactFeedPostCollectionItem> > post > url
+FeedCollectionComponent feedCollectionComponentFragment: items > id
+FeedCollectionComponent feedCollectionComponentFragment: layout
+FeedCollectionComponent feedCollectionComponentFragment: layout > <CompactListLayout>
+FeedCollectionComponent feedCollectionComponentFragment: layout > <CompactListLayout> > id
 FeedElement feedElementFragment: ...amaCarouselFeedUnitFragment
 FeedElement feedElementFragment: <CardPostCommunityRecommendationsFeedUnit> > ...cardPostCommunityRecommendationsFeedUnitFragment @include(if:$includeCommunityRecommendations)
 FeedElement feedElementFragment: <CardPostCommunityRecommendationsFeedUnit> @include(if:$includeCommunityRecommendations)
@@ -316,6 +357,8 @@ FeedElement feedElementFragment: <CompactPostCommunityRecommendationsFeedUnit> >
 FeedElement feedElementFragment: <CompactPostCommunityRecommendationsFeedUnit> @include(if:$includeCommunityRecommendations)
 FeedElement feedElementFragment: <ContentForwardCommunityRecommendationsFeedUnit> > ...contentForwardCommunityRecommendationsFeedUnitFragment @include(if:$includeContentForwardCommunityRecommendations)
 FeedElement feedElementFragment: <ContentForwardCommunityRecommendationsFeedUnit> @include(if:$includeContentForwardCommunityRecommendations)
+FeedElement feedElementFragment: <FeedCollectionComponent> > ...feedCollectionComponentFragment @include(if:$includeFeedCollectionComponent)
+FeedElement feedElementFragment: <FeedCollectionComponent> @include(if:$includeFeedCollectionComponent)
 FeedElement feedElementFragment: <ListStyleCommunityRecommendationsFeedUnit> > ...listStyleCommunityRecommendationsFeedUnitFragment @include(if:$includeCommunityRecommendations)
 FeedElement feedElementFragment: <ListStyleCommunityRecommendationsFeedUnit> @include(if:$includeCommunityRecommendations)
 FeedElement feedElementFragment: <OnboardingEntrypointFeedUnit> > ...onboardingEntrypointFeedUnitFragment @include(if:$includeOnboardingFeedUnit)
@@ -412,6 +455,7 @@ PostPreviewComponent postPreviewComponentFragment: post > <Post> > content
 PostPreviewComponent postPreviewComponentFragment: post > <Post> > content > markdown
 PostPreviewComponent postPreviewComponentFragment: post > <Post> > content > previewText=preview
 PostPreviewComponent postPreviewComponentFragment: post > <Post> > content > richtext
+PostPreviewComponent postPreviewComponentFragment: post > <Post> > translatedLanguage
 PostPreviewComponent postPreviewComponentFragment: post > <ProfilePost>
 PostPreviewComponent postPreviewComponentFragment: post > <ProfilePost> > ...postPreviewProfileInfoFragment
 PostPreviewComponent postPreviewComponentFragment: post > <SubredditPost>

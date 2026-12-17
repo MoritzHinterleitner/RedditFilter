@@ -403,6 +403,40 @@ static BOOL RFIsKeywordPostPreview(id node, const RFContext *ctx) {
          RFContentMatchesKeywords(RFDict(preview[@"post"]), ctx->keywords);
 }
 
+// A short list of posts in one feed card (FeedCollectionComponent, new in 2026.50 and behind an
+// experiment). Each post only has the fields the list shows, so there's no text or flair to check.
+// Returns YES if it changed anything; `empty` is set when none of its posts are left.
+static BOOL RFFilterCollection(NSMutableDictionary *collection, const RFContext *ctx, BOOL *empty) {
+  NSArray *items = RFArray(collection[@"items"]);
+  if (!items.count || ![RFString(collection[@"__typename"]) isEqualToString:@"FeedCollectionComponent"]) return NO;
+  NSArray *rules = RFCurrentPostRules(ctx->prefs);
+  NSMutableArray *kept = [NSMutableArray arrayWithCapacity:items.count];
+  BOOL changed = NO;
+  for (id item in items) {
+    NSMutableDictionary *post = RFMutableDict(RFDict(item)[@"post"]);
+    if (post && ctx->prefs.nsfw && RFTrue(post[@"isNsfw"])) {
+      RFCount(RFStatNSFW, post);
+      continue;
+    }
+    NSMutableDictionary *linked = [post mutableCopy];
+    // Rules look at a post's domain, which isn't asked for here. A text post's address is its own page.
+    if (rules && !RFTrue(post[@"isSelfPost"])) linked[@"domain"] = [NSURL URLWithString:RFString(post[@"url"]) ?: @""].host;
+    if (post && ((ctx->keywords && RFContentMatchesKeywords(post, ctx->keywords)) || RFPostMatchesRules(linked, rules))) {
+      RFCount(RFStatKeywordPosts, post);
+      continue;
+    }
+    if (post && ctx->prefs.scores) {
+      post[@"isScoreHidden"] = @YES;
+      changed = YES;
+    }
+    [kept addObject:item];
+  }
+  if (kept.count == items.count) return changed;
+  collection[@"items"] = kept;
+  *empty = !kept.count;
+  return YES;
+}
+
 // The fields of a real post card (CellGroup) among the edges, to build an empty one with. Reddit's parser
 // drops the whole page if a card lacks a field its query asks for (2026.45 added aiDisclosure), so the
 // card copies whatever the page's own cards have.
@@ -439,8 +473,10 @@ static BOOL RFFilterEdges(NSArray *edges, const RFContext *ctx) {
     NSMutableDictionary *wrapper = RFMutableDict(edge);
     BOOL videos = wrapper && ctx->prefs.videosForYou && RFIsVideosForYou(wrapper[@"node"]);
     BOOL extra = wrapper && ctx->prefs.extraCards && RFIsExtraFeedCard(wrapper[@"node"]);
-    if (videos || extra || (wrapper && RFIsKeywordPostPreview(wrapper[@"node"], ctx))) {
-      RFCount(videos ? RFStatVideosForYou : extra ? RFStatExtraCards : RFStatKeywordPosts, wrapper[@"node"]);
+    BOOL emptied = NO; // its posts are counted one by one
+    if (wrapper && !videos && !extra) changed |= RFFilterCollection(RFMutableDict(wrapper[@"node"]), ctx, &emptied);
+    if (videos || extra || emptied || (wrapper && RFIsKeywordPostPreview(wrapper[@"node"], ctx))) {
+      if (!emptied) RFCount(videos ? RFStatVideosForYou : extra ? RFStatExtraCards : RFStatKeywordPosts, wrapper[@"node"]);
       if (!fieldsRead) {
         fields = RFCardFields(edges);
         fieldsRead = YES;
@@ -572,7 +608,8 @@ static BOOL RFFilterPostExtras(NSMutableDictionary *root, const RFContext *ctx) 
       known = [NSSet setWithArray:@[
         @"RelatedPostsFeedUnit", @"RelatedAnswersFeedUnit", @"RelatedCommunitiesFeedUnit", @"CommentForestHeaderFeedUnit",
         @"CommentForestEmptyStateFeedUnit", @"CommentTreeFeedUnit", @"NavigationCTAFeedUnit", @"CommentForestPlaceholderFeedElement",
-        @"ConversationAdFeedUnit", @"ConversationAdPlaceholderFeedUnit"
+        @"ConversationAdFeedUnit", @"ConversationAdPlaceholderFeedUnit",
+        @"InlineContinuationFeedUnit" // 2026.50: the row that loads more
       ]];
     });
     for (id edge in edges) {
@@ -583,7 +620,9 @@ static BOOL RFFilterPostExtras(NSMutableDictionary *root, const RFContext *ctx) 
   if ((ctx->prefs.recommended || ctx->prefs.promoted) && edges) {
     NSArray *filtered = [edges filteredArrayUsingPredicate:[NSPredicate predicateWithBlock:^BOOL(id edge, NSDictionary *bindings) {
       NSString *type = RFString(RFValueAtPath(edge, @"node.__typename"));
-      if (ctx->prefs.recommended && [type isEqualToString:@"RelatedAnswersFeedUnit"]) {
+      // Related answers, and the related posts Reddit can show at the end of the comments.
+      if (ctx->prefs.recommended &&
+          ([type isEqualToString:@"RelatedAnswersFeedUnit"] || [type isEqualToString:@"RelatedPostsFeedUnit"])) {
         RFCount(RFStatRecommended, edge);
         return NO;
       }
@@ -1055,7 +1094,7 @@ static NSDictionary *RFDefaultPostDetailsRequest(void) {
     @"body" : @{
       @"extensions" : @{
         @"persistedQuery" :
-            @{@"sha256Hash" : @"a897adf7a4f3fe354e7d9800b7f07e7d1fb9c5cd3ad5a0c854bbed361c6ec1d4", @"version" : @1}
+            @{@"sha256Hash" : @"1132d4d8ebafddf39954cdadcde486c98b5745658af005708ca5bb9a662726e1", @"version" : @1}
       },
       @"operationName" : @"FeedPostDetailsByIds",
       @"variables" : variables,
@@ -1208,6 +1247,14 @@ static NSString *RFRedgifsId(NSString *link) {
 
 typedef void (^RFVideoSwap)(NSString *videoURL);
 
+// Points every MP4 in a post's packagedMedia (muxedMp4s by quality, playbackMp4s by size) at videoURL.
+static void RFSwapPackagedMedia(NSMutableDictionary *packaged, NSString *videoURL) {
+  NSMutableDictionary *muxed = RFMutableDict(packaged[@"muxedMp4s"]);
+  for (NSString *quality in muxed.allKeys) [RFMutableDict(muxed[quality]) setObject:videoURL forKey:@"url"];
+  for (id permutation in RFArray(RFDict(packaged[@"playbackMp4s"])[@"permutations"]))
+    [RFMutableDict(RFDict(permutation)[@"source"]) setObject:videoURL forKey:@"url"];
+}
+
 // Calls block for every video in the response that Reddit plays from its copy of a RedGIFs video,
 // with a way to point it at another file. Posts keep it in media.streaming; feed cards in card view
 // keep it in a LegacyVideoCell, with the RedGIFs link in the card's MetadataCell.
@@ -1229,6 +1276,8 @@ static void RFForEachRedgifsVideo(id object, void (^block)(NSString *identifier,
         // keeps looping; the player still offers sound because the file has an audio track.
         streaming[@"hlsUrl"] = videoURL;
         if ([streaming objectForKey:@"hasAudio"]) streaming[@"hasAudio"] = @YES;
+        // Reddit 2026.49 plays its packaged MP4s instead when the post has them, so those point at it too.
+        RFSwapPackagedMedia(RFMutableDict(media[@"packagedMedia"]), videoURL);
         // Saving the video saves the version with sound too.
         [RFMutableDict(media[@"download"]) setObject:videoURL forKey:@"url"];
       });

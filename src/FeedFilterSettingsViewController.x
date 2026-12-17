@@ -10,6 +10,7 @@
 #import "RFDiagnosticDetail.h"
 #import "RFScrollDiagnostics.h"
 #import "RFStats.h"
+#import "Redgifs.h"
 #import "RFStatsViewController.h"
 #import "UpdateChecker.h"
 #import "HomeStartFeed.h"
@@ -35,7 +36,8 @@ typedef NS_ENUM(NSInteger, RFToggleTag) {
   RFUpdates, RFDirect, RFSD, RFMobileSD, RFAutoMod, RFDiagnostics,
   RFSwipe, RFLeft, RFRight, RFHaptics, RFTap, RFKeepFeed, RFRestoreScreens, RFRestoreAfterSwipe,
   RFRefreshPill, RFCleanShare, RFBlockTrackers, RFStartFollowing, RFSwipePosts, RFArchiveRestore, RFArchiveProfiles, RFFollowingSort, RFClassicCommentViewer,
-  RFGamesTab,
+  RFGamesTab, RFCommunitiesTab, RFBananaCounter, RFNotificationsPrompt, RFTranslations,
+  RFSideMenuGames, RFSideMenuResources, RFSideMenuRedditPro, RFSideMenuRecent, RFRedgifsCount,
 };
 static const RFToggleRow kToggleRows[] = {
     {kRedditFilterPromoted, @"Promoted", @"Show ads in feeds and comments", @"rpl3/tag,icon_tag", YES},
@@ -109,6 +111,19 @@ static const RFToggleRow kToggleRows[] = {
     {kRedditFilterClassicCommentViewer, @"Keep classic comment viewer", @"Instead of Reddit's vertical feed",
      @"rpl3/swipeUp,rpl3/comment,icon_comment", NO},
     {kRedditFilterGamesTab, @"Games tab", @"Show the Games tab in the tab bar", @"rpl3/gameController,icon_controller", YES},
+    {kRedditFilterCommunitiesTab, @"Communities tab", @"Show the Communities tab in the tab bar",
+     @"rpl3/communities,rpl3/community,icon_community", YES},
+    {kRedditFilterBananaCounter, @"Banana Counter", @"Count posts in the Dynamic Island",
+     @"rpl3/banana,rpl3/banana-fill", YES},
+    {kRedditFilterNotificationsPrompt, @"Notifications prompt", @"Show Reddit's prompt to turn on notifications",
+     @"rpl3/notifications,rpl3/notificationsOff", YES},
+    {kRedditFilterTranslations, @"Translations", @"Let Reddit translate posts and comments", @"rpl3/translate", YES},
+    {kRedditFilterSideMenuGames, @"Games on Reddit", @"Show it in the side menu", @"rpl3/gameController,icon_controller", YES},
+    {kRedditFilterSideMenuResources, @"Resources", @"Show it in the side menu", @"rpl3/openBook", YES},
+    {kRedditFilterSideMenuRedditPro, @"Reddit Pro", @"Show it in the side menu", @"rpl3/pieChart", YES},
+    {kRedditFilterSideMenuRecent, @"Recently visited", @"Show it in the side menu", @"rpl3/clock", YES},
+    {kRedditFilterRedgifsStats, @"Count videos", @"Show how many videos were switched to RedGIFs today", @"rpl3/pieChart", NO,
+     kRedditFilterRedgifsDirect},
 };
 static const NSInteger kToggleRowCount = sizeof(kToggleRows) / sizeof(kToggleRows[0]);
 static const NSInteger kAboutUpdateRow = 1;
@@ -514,7 +529,7 @@ typedef NS_ENUM(NSInteger, RFSection) {
   RFSectionAppearance, RFSectionRootFilters, RFSectionDisplay, RFSectionMore, RFSectionFeed,
   RFSectionExperimental, RFSectionRestoreOptions, RFSectionPrivacy, RFSectionHome, RFSectionPostSwipe,
   RFSectionSwipeHaptics, RFSectionFilterChecks, RFSectionAppChecks, RFSectionResetChecks, RFSectionArchive,
-  RFSectionExperimentalPages, RFSectionMediaSwipe,
+  RFSectionExperimentalPages, RFSectionMediaSwipe, RFSectionSideMenu, RFSectionRedgifsToday,
 };
 
 // The IPA includes the Safari extension unless it was built without it.
@@ -561,17 +576,24 @@ static BOOL RFShowsHomeSection(void) {
   }
   return shows;
 }
+// Today's RedGIFs counts show under the RedGIFs switches while "Play RedGIFs directly" and "Count videos" are on.
+static BOOL RFShowsRedgifsToday(void) {
+  NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
+  return [defaults boolForKey:kRedditFilterRedgifsDirect] && [defaults boolForKey:kRedditFilterRedgifsStats];
+}
+// RedGIFs didn't answer this many times today: worth pointing out, rather than one slow lookup.
+static const NSInteger kRFRedgifsFailureNote = 3;
 static NSArray<NSNumber *> *RFSections(id settings) {
   switch (RFCurrentPage(settings)) {
     case RFPagePosts: return RFShowsHomeSection() ? @[@(RFSectionFilters), @(RFSectionHome)] : @[@(RFSectionFilters)];
     case RFPageExperimental: return @[@(RFSectionExperimentalPages)];
     case RFPageFeedPosition: return @[@(RFSectionFeed), @(RFSectionRestoreOptions)];
     case RFPageArchive: return @[@(RFSectionArchive)];
-    case RFPageAppearance: return @[@(RFSectionAppearance)];
+    case RFPageAppearance: return @[@(RFSectionAppearance), @(RFSectionSideMenu)];
     case RFPageCollapse:
       return @[@(RFSectionSwipe), @(RFSectionCollapse), @(RFSectionPostSwipe), @(RFSectionMediaSwipe),
                @(RFSectionSwipeHaptics)];
-    case RFPageRedgifs: return @[@(RFSectionRedgifs)];
+    case RFPageRedgifs: return RFShowsRedgifsToday() ? @[@(RFSectionRedgifs), @(RFSectionRedgifsToday)] : @[@(RFSectionRedgifs)];
     case RFPageBackup: return @[@(RFSectionBackup)];
     case RFPageDiagnostics:
       return RFDiagnosticsEnabled()
@@ -588,18 +610,21 @@ static NSArray<NSNumber *> *RFSections(id settings) {
 static NSArray<NSNumber *> *RFTags(RFSection section) {
   switch (section) {
     case RFSectionFilters: return @[@(RFPromoted), @(RFRecommended), @(RFNSFW), @(RFVideos), @(RFExtraCards)];
-    case RFSectionAppearance: return @[@(RFAwards), @(RFScores), @(RFColoured), @(RFApollo), @(RFRefreshPill), @(RFGamesTab)]; // then Article links
+    case RFSectionAppearance:
+      return @[@(RFAwards), @(RFScores), @(RFColoured), @(RFApollo), @(RFRefreshPill), @(RFGamesTab), @(RFCommunitiesTab),
+               @(RFBananaCounter), @(RFNotificationsPrompt), @(RFTranslations)]; // then Article links
     case RFSectionSwipe: return @[@(RFSwipe), @(RFLeft), @(RFRight), @(RFTap)];
     case RFSectionCollapse: return @[@(RFAutoMod)];
     case RFSectionFeed: return @[@(RFKeepFeed), @(RFRestoreScreens)];
     case RFSectionRestoreOptions: return @[@(RFRestoreAfterSwipe)]; // then the Restore for row
-    case RFSectionRedgifs: return @[@(RFDirect), @(RFSD), @(RFMobileSD)];
+    case RFSectionRedgifs: return @[@(RFDirect), @(RFSD), @(RFMobileSD), @(RFRedgifsCount)];
     case RFSectionPrivacy: return @[@(RFCleanShare), @(RFBlockTrackers)];
     case RFSectionHome: return @[@(RFStartFollowing), @(RFFollowingSort)];
     case RFSectionArchive: return @[@(RFArchiveRestore), @(RFArchiveProfiles)];
     case RFSectionPostSwipe: return @[@(RFSwipePosts)];
     case RFSectionSwipeHaptics: return @[@(RFHaptics)];
     case RFSectionMediaSwipe: return @[@(RFClassicCommentViewer)];
+    case RFSectionSideMenu: return @[@(RFSideMenuRecent), @(RFSideMenuGames), @(RFSideMenuResources), @(RFSideMenuRedditPro)];
     default: return @[];
   }
 }
@@ -634,6 +659,8 @@ static NSString *RFHeaderText(id settings, NSInteger section) {
     case RFSectionSwipe: return @"COMMENTS";
     case RFSectionPostSwipe: return @"POSTS";
     case RFSectionMediaSwipe: return @"PICTURES AND VIDEOS";
+    case RFSectionSideMenu: return @"SIDE MENU";
+    case RFSectionRedgifsToday: return @"TODAY";
     case RFSectionFilterChecks: return @"FILTER CHECKS";
     case RFSectionAppChecks: return @"APP CHECKS";
     default: return nil;
@@ -671,6 +698,33 @@ static UITableViewCell *RFDiagnosticCell(UITableView *tableView, NSString *title
   return cell;
 }
 
+// A row with a count at its end, which does nothing when tapped (the RedGIFs page's TODAY section).
+static UITableViewCell *RFCountCell(UITableView *tableView, NSString *title, NSInteger count, UIColor *countColor) {
+  UITableViewCell *cell = [tableView dequeueReusableCellWithIdentifier:@"RFCountCell"]
+                              ?: [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault
+                                                        reuseIdentifier:@"RFCountCell"];
+  UIListContentConfiguration *content = UIListContentConfiguration.valueCellConfiguration;
+  content.text = title;
+  content.textProperties.font = [UIFont preferredFontForTextStyle:UIFontTextStyleBody];
+  content.textProperties.color = UIColor.labelColor;
+  content.secondaryText = [NSNumberFormatter localizedStringFromNumber:@(count) numberStyle:NSNumberFormatterDecimalStyle];
+  content.secondaryTextProperties.font = [UIFont monospacedDigitSystemFontOfSize:[UIFont preferredFontForTextStyle:UIFontTextStyleBody].pointSize
+                                                                         weight:countColor ? UIFontWeightSemibold : UIFontWeightRegular];
+  content.secondaryTextProperties.color = countColor ?: UIColor.labelColor;
+  content.directionalLayoutMargins = NSDirectionalEdgeInsetsMake(11, 20, 11, 20);
+  content.axesPreservingSuperviewLayoutMargins = UIAxisNeither;
+  cell.contentConfiguration = content;
+  cell.contentView.insetsLayoutMarginsFromSafeArea = NO;
+  cell.selectionStyle = UITableViewCellSelectionStyleNone;
+  cell.accessoryType = UITableViewCellAccessoryNone;
+  cell.accessibilityLabel = title;
+  cell.accessibilityValue = content.secondaryText;
+  cell.accessibilityTraits = UIAccessibilityTraitStaticText;
+  cell.backgroundColor = UIColor.systemBackgroundColor;
+  RFApplyTheme(cell, @selector(setBackgroundColor:), @selector(bodyColor));
+  return cell;
+}
+
 // The checks listed in a section: the snapshot's, then Last closed (no record) at the end of App checks.
 static NSArray<NSDictionary *> *RFSectionChecks(id settings, RFSection section) {
   return RFDebugChecks(RFDebugSnapshot(settings), section == RFSectionAppChecks);
@@ -680,6 +734,12 @@ static NSArray<NSDictionary *> *RFSectionChecks(id settings, RFSection section) 
 static NSString *RFFooterText(id settings, NSInteger section) {
   switch (RFSectionAt(settings, section)) {
     case RFSectionFilters: return @"Turn off what you want to hide.";
+    case RFSectionSideMenu: return @"Sections of the menu behind the sidebar button on Home. Restart Reddit after changing them.";
+    case RFSectionRedgifsToday:
+      return RFRedgifsToday().failed >= kRFRedgifsFailureNote
+                 ? @"RedGIFs didn't answer in time, so Reddit's silent copy played. RedGIFs may be down or blocked on "
+                   @"this network."
+                 : @"Videos with sound show a sound button instead of the GIF label.";
     case RFSectionExperimentalPages: return @"These are new, so they're off by default. They can stop working when Reddit changes.";
     case RFSectionBackup: return @"Backups hold no account details.";
     case RFSectionResetChecks:
@@ -895,6 +955,19 @@ static NSString *RFInfoText(NSInteger tag) {
     case RFGamesTab:
       return @"Reddit adds a Games tab to the tab bar for some accounts. Turn this off to hide it. Restart Reddit "
              @"after changing it.";
+    case RFCommunitiesTab:
+      return @"Reddit adds a Communities tab to the tab bar for some accounts. Turn this off to hide it. Your "
+             @"communities are still in the menu at the top left of Home. Restart Reddit after changing it.";
+    case RFBananaCounter:
+      return @"Reddit's \"Banana Counter\" shows how many posts you've viewed on the Lock Screen and in the "
+             @"Dynamic Island. Turn this off to stop it. This also turns it off in Reddit's own settings, and one "
+             @"already showing goes the next time you leave Reddit.";
+    case RFNotificationsPrompt:
+      return @"Reddit asks you to turn on notifications when you open it, and after things like commenting. Turn this "
+             @"off to stop it asking. You can still turn notifications on in Reddit's settings.";
+    case RFTranslations:
+      return @"Reddit can show posts and comments machine-translated into your app language. Turn this off to "
+             @"always see them as they were written. Posts already loaded stay as they are until you refresh.";
     case RFStartFollowing:
       return @"Reddit opens Home on the tab you last used. This opens it on Following every time.";
     case RFFollowingSort:
@@ -928,14 +1001,18 @@ static NSString *RFInfoText(NSInteger tag) {
     case RFDirect:
       return @"Plays RedGIFs' own videos with sound, connecting your device to RedGIFs directly. If RedGIFs can't "
              @"be reached, Reddit's silent version plays.";
+    case RFRedgifsCount:
+      return @"Counts today's RedGIFs videos: how many were swapped to RedGIFs' own file, how many have no sound "
+             @"there, and how many RedGIFs didn't answer in time for. Videos count as pages load, so ones you "
+             @"scroll past count too. The counts stay on your device and are cleared when you turn this off.";
     case RFSD:
       return @"HD plays when a video has no SD version, and videos already loaded keep their quality if your "
              @"network changes.";
     case RFDiagnostics:
       return @"If posts or ads come back, turn this on, use Reddit for a minute, then share the report.";
     case RFArchiveRestore:
-      return @"Sends Arctic Shift, a public archive of Reddit, the IDs of removed or deleted posts and comments you "
-             @"open, and the community of a deleted post. It shows the text if the archive saved it.";
+      return @"Sends Arctic Shift, a public archive of Reddit, the IDs of removed or deleted posts and comments as "
+             @"they load, and the community of a deleted post. It shows the text if the archive saved it.";
     case RFArchiveProfiles:
       return @"Shows archived posts and comments on hidden profiles and restores deleted ones on other profiles. "
              @"It sends Arctic Shift the usernames of the profiles you open, and the IDs of the posts their comments "
@@ -955,7 +1032,7 @@ static void RFConfigureToggleCell(RFSettingsCell *cell, NSInteger tag, id target
   cell.accessibilityLabel = row->title;
   RFMainLabel(cell).text = row->title;
   RFDetailLabel(cell).text = row->subtitle;
-  RFSetIcon(cell, row->icons, tag == RFDiagnostics ? @"ladybug" : nil);
+  RFSetIcon(cell, row->icons, tag == RFDiagnostics ? @"ladybug" : tag == RFTranslations ? @"character.bubble" : nil);
   RFSetToggleCellEnabled(cell, row);
   BOOL updateRow = tag == RFUpdates;
   if (updateRow && RFCheckingForUpdate(target)) RFDetailLabel(cell).text = @"Checking\u2026";
@@ -1040,6 +1117,15 @@ static void RFShowBackupAlert(UIViewController *controller, NSString *title, NSS
   RFPresentWhenFree(controller, alert, 30);
 }
 
+// "a", "a and b", "a, b and c".
+static NSString *RFBackupList(NSArray<NSString *> *items) {
+  if (items.count < 2) return items.firstObject ?: @"";
+  NSString *start = [[items subarrayWithRange:NSMakeRange(0, items.count - 1)] componentsJoinedByString:@", "];
+  return [NSString stringWithFormat:@"%@ and %@", start, items.lastObject];
+}
+
+static NSString *RFBackupReplacedList(RFBackupSummary *summary);
+
 static NSString *RFBackupSummaryMessage(RFBackupSummary *summary) {
   NSString *date = summary.exportedAt ? [NSDateFormatter localizedStringFromDate:summary.exportedAt
                                                                       dateStyle:NSDateFormatterMediumStyle
@@ -1051,9 +1137,48 @@ static NSString *RFBackupSummaryMessage(RFBackupSummary *summary) {
                                                   summary.keywordCount == 1 ? @"" : @"s"];
   NSString *hidden = [NSString stringWithFormat:@"%@ hidden item%@", RFStatsFormattedCount(summary.totalHidden),
                                                 summary.totalHidden == 1 ? @"" : @"s"];
-  return [NSString stringWithFormat:@"Backup from %@.\n\n%@, %@ and %@.\n\nThis replaces your current settings, "
-                                    @"keywords and stats.",
-                                    date, settings, keywords, hidden];
+  // Only what the file has: anything it leaves out stays as it is.
+  NSMutableArray *held = [NSMutableArray array];
+  if (summary.settingCount) [held addObject:settings];
+  if (summary.hasKeywords) [held addObject:keywords];
+  if (summary.hasStats) [held addObject:hidden];
+  NSMutableString *message = [NSMutableString stringWithFormat:@"Backup from %@.", date];
+  if (held.count) [message appendFormat:@"\n\n%@.", RFBackupList(held)];
+  // The settings in it change and the rest stay as they are; keywords and stats are replaced whole.
+  NSMutableArray *whole = [NSMutableArray array];
+  if (summary.hasKeywords) [whole addObject:@"keywords"];
+  if (summary.hasStats) [whole addObject:@"stats"];
+  if (summary.settingCount) [message appendString:@"\n\nOnly the settings in it change."];
+  if (whole.count) [message appendFormat:@"%@It replaces your current %@.", summary.settingCount ? @" " : @"\n\n", RFBackupList(whole)];
+  // Switches that contact another service, on after this backup when they're off now ("Profiles too" only
+  // counts with "Show removed").
+  NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
+  BOOL (^before)(NSString *) = ^BOOL(NSString *key) { return [defaults boolForKey:key]; };
+  BOOL (^after)(NSString *) = ^BOOL(NSString *key) {
+    return summary.settings[key] ? summary.settings[key].boolValue : [defaults boolForKey:key];
+  };
+  NSMutableArray *turnedOn = [NSMutableArray array];
+  if (after(kRedditFilterArchiveRestore) && !before(kRedditFilterArchiveRestore))
+    [turnedOn addObject:@"\"Show removed\" (sends Arctic Shift the IDs of removed posts and comments)"];
+  if (after(kRedditFilterArchiveRestore) && after(kRedditFilterArchiveProfiles) &&
+      !(before(kRedditFilterArchiveRestore) && before(kRedditFilterArchiveProfiles)))
+    [turnedOn addObject:@"\"Profiles too\" (sends Arctic Shift the usernames of profiles you open)"];
+  if (after(kRedditFilterRedgifsDirect) && !before(kRedditFilterRedgifsDirect))
+    [turnedOn addObject:@"\"Play RedGIFs directly\" (sends RedGIFs the IDs of videos as they load)"];
+  if (after(kRedditFilterCheckUpdates) && !before(kRedditFilterCheckUpdates))
+    [turnedOn addObject:@"\"Check for updates\" (asks GitHub for the latest release)"];
+  if (turnedOn.count)
+    [message appendFormat:@"\n\nIt turns on %@.", RFBackupList(turnedOn)];
+  return message;
+}
+
+// What a backup replaces, for after it's imported: "settings, keywords and stats".
+static NSString *RFBackupReplacedList(RFBackupSummary *summary) {
+  NSMutableArray *replaced = [NSMutableArray array];
+  if (summary.settingCount) [replaced addObject:@"settings"];
+  if (summary.hasKeywords) [replaced addObject:@"keywords"];
+  if (summary.hasStats) [replaced addObject:@"stats"];
+  return RFBackupList(replaced);
 }
 
 // The table's top inset that matches the current Settings header: 20 pt below the navigation bar.
@@ -1096,6 +1221,11 @@ static void RFKeepTableInSheet(UITableView *table) {
 - (void)viewDidLoad {
   %orig;
   self.title = RFPageTitle(RFCurrentPage(self));
+  if (RFCurrentPage(self) == RFPageRedgifs)
+    [NSNotificationCenter.defaultCenter addObserver:self
+                                           selector:@selector(rfRedgifsTodayChanged)
+                                               name:RFRedgifsTodayDidChangeNotification
+                                             object:nil];
   Class toggleCellClass = RFSettingsCell.class;
   RFKeepTableInSheet(self.tableView);
   [self.tableView registerClass:toggleCellClass forCellReuseIdentifier:kToggleCellID];
@@ -1230,16 +1360,24 @@ static void RFKeepTableInSheet(UITableView *table) {
                       error.localizedDescription ?: @"This file isn't a RedditFilter backup.");
     return;
   }
+  if (!summary.settingCount && !summary.hasKeywords && !summary.hasStats) {
+    RFShowBackupAlert(self, @"Nothing to import", @"This backup has no settings, keywords or stats for this version.");
+    return;
+  }
 
-  UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"Import settings?"
+  UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"Import backup?"
                                                                  message:RFBackupSummaryMessage(summary)
                                                           preferredStyle:UIAlertControllerStyleAlert];
   [alert addAction:[UIAlertAction actionWithTitle:@"Cancel" style:UIAlertActionStyleCancel handler:nil]];
   __weak typeof(self) weakSelf = self;
-  [alert addAction:[UIAlertAction actionWithTitle:@"Replace"
+  [alert addAction:[UIAlertAction actionWithTitle:@"Import"
                                             style:UIAlertActionStyleDestructive
                                           handler:^(UIAlertAction *action) {
                                             NSError *applyError = nil;
+                                            // These only take effect after a restart, as when changed by hand.
+                                            NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
+                                            BOOL sortBefore = [defaults boolForKey:kRedditFilterFollowingSort],
+                                                 viewerBefore = [defaults boolForKey:kRedditFilterClassicCommentViewer];
                                             if (!RFBackupApply(summary, NSUserDefaults.standardUserDefaults,
                                                                &applyError)) {
                                               RFShowBackupAlert(weakSelf, @"Couldn't import that backup",
@@ -1250,9 +1388,12 @@ static void RFKeepTableInSheet(UITableView *table) {
                                             [weakSelf.tableView reloadData];
                                             // Same treatment as turning Promoted on by hand.
                                             BOOL restart = RFCleanCachedExperiments();
+                                            restart |= sortBefore != [defaults boolForKey:kRedditFilterFollowingSort] ||
+                                                       viewerBefore != [defaults boolForKey:kRedditFilterClassicCommentViewer];
                                             UIAlertController *done = [UIAlertController
-                                                alertControllerWithTitle:@"Settings imported"
-                                                                 message:@"Your settings, keywords and stats have been replaced."
+                                                alertControllerWithTitle:@"Backup imported"
+                                                                 message:[NSString stringWithFormat:@"Your %@ have been updated.",
+                                                                                                    RFBackupReplacedList(summary)]
                                                           preferredStyle:UIAlertControllerStyleAlert];
                                             [done addAction:[UIAlertAction
                                                                 actionWithTitle:@"OK"
@@ -1278,6 +1419,7 @@ static void RFKeepTableInSheet(UITableView *table) {
   if (RFTags(kind).count) return RFTags(kind).count;
   switch (kind) {
     case RFSectionStats: return 1;
+    case RFSectionRedgifsToday: return 3;
     case RFSectionRootFilters: return 3;
     case RFSectionDisplay: return 3;
     case RFSectionMore: return 3 + RFHasSafariExtension();
@@ -1374,6 +1516,13 @@ static void RFKeepTableInSheet(UITableView *table) {
   if (section == RFSectionDebug && tag < 0)
     return RFDiagnosticCell(tableView, @"Share report", @"Without usernames or post text", nil, YES);
   if (section == RFSectionResetChecks) return RFDiagnosticCell(tableView, @"Reset results", nil, nil, YES);
+  if (section == RFSectionRedgifsToday) {
+    RFRedgifsCounts today = RFRedgifsToday();
+    NSArray<NSString *> *titles = @[ @"Swapped to RedGIFs", @"No sound on RedGIFs", @"RedGIFs didn't answer" ];
+    NSInteger counts[] = {today.played, today.silent, today.failed};
+    BOOL note = indexPath.row == 2 && today.failed >= kRFRedgifsFailureNote;
+    return RFCountCell(tableView, titles[indexPath.row], counts[indexPath.row], note ? UIColor.systemOrangeColor : nil);
+  }
   if (section == RFSectionFilterChecks || section == RFSectionAppChecks) {
     NSArray<NSDictionary *> *checks = RFSectionChecks(self, section);
     if (indexPath.row >= (NSInteger)checks.count) // how Reddit was last closed, for Keep feed position
@@ -1390,6 +1539,11 @@ static void RFKeepTableInSheet(UITableView *table) {
   RFConfigureToggleCell(cell, tag, self);
 
   return cell;
+}
+
+%new
+- (void)rfRedgifsTodayChanged {
+  if (RFShowsRedgifsToday()) [self.tableView reloadData];
 }
 
 %new
@@ -1417,6 +1571,13 @@ static void RFKeepTableInSheet(UITableView *table) {
                                       : @"Reddit's own viewer comes back once Reddit has fetched its settings again, "
                                         @"usually after closing and reopening it.");
     [self.tableView reloadData]; // the note below depends on the switch
+    return;
+  }
+
+  // Show or hide today's RedGIFs counts, and forget them when counting is turned off.
+  if ([row->key isEqualToString:kRedditFilterRedgifsStats] || [row->key isEqualToString:kRedditFilterRedgifsDirect]) {
+    if ([row->key isEqualToString:kRedditFilterRedgifsStats] && !filterOn) RFRedgifsClearToday();
+    [self.tableView reloadData];
     return;
   }
 

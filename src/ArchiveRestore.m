@@ -53,7 +53,30 @@ static BOOL RFArchiveDropDeletedPosts(id node, NSDictionary *archived) {
 // The post or comment's full name ("t1_abc", "t3_abc"), when it's one RedditFilter looks up: a comment
 // Reddit sent without its text, or a post whose title and text it took away. Both are removed (by
 // moderators, Reddit or AutoModerator) or deleted.
-static NSString *RFArchiveMissingName(NSDictionary *node) {
+// The posts in a GraphQL answer whose author Reddit couldn't fill (an error with a path ending in
+// authorInfo): that field then comes as null, which would otherwise look like a post its author deleted.
+// Found by following each error's path from data, so read before anything in the answer moves.
+static NSSet<NSValue *> *RFArchiveAuthorErrorNodes(id json) {
+  NSMutableSet *nodes = [NSMutableSet set];
+  id errors = [json isKindOfClass:NSDictionary.class] ? json[@"errors"] : nil;
+  for (id error in [errors isKindOfClass:NSArray.class] ? errors : @[]) {
+    id path = [error isKindOfClass:NSDictionary.class] ? error[@"path"] : nil;
+    if (![path isKindOfClass:NSArray.class] || [path count] < 2 || ![[path lastObject] isEqual:@"authorInfo"]) continue;
+    id node = json[@"data"];
+    for (NSUInteger i = 0; node && i + 1 < [path count]; i++) {
+      id step = path[i];
+      if ([step isKindOfClass:NSString.class] && [node isKindOfClass:NSDictionary.class]) node = node[step];
+      else if ([step isKindOfClass:NSNumber.class] && [node isKindOfClass:NSArray.class] && [step integerValue] >= 0 &&
+               [step unsignedIntegerValue] < [node count])
+        node = node[[step unsignedIntegerValue]];
+      else node = nil;
+    }
+    if ([node isKindOfClass:NSDictionary.class]) [nodes addObject:[NSValue valueWithNonretainedObject:node]];
+  }
+  return nodes;
+}
+
+static NSString *RFArchiveMissingName(NSDictionary *node, NSSet<NSValue *> *authorErrors) {
   // A comment its author deleted comes as a DeletedComment, with no text, author or time at all.
   if ([node[@"__typename"] isEqual:@"DeletedComment"]) {
     NSString *name = node[@"id"];
@@ -70,7 +93,8 @@ static NSString *RFArchiveMissingName(NSDictionary *node) {
   // title is replaced too, so a post is looked up even when it has text.
   if (!comment) {
     BOOL deleted = [node[@"__typename"] isEqual:@"DeletedSubredditPost"] ||
-                   (node[@"authorInfo"] == NSNull.null && [node[@"title"] isKindOfClass:NSString.class]);
+                   (node[@"authorInfo"] == NSNull.null && [node[@"title"] isKindOfClass:NSString.class] &&
+                    ![authorErrors containsObject:[NSValue valueWithNonretainedObject:node]]);
     return removed || deleted ? name : nil;
   }
   NSDictionary *content = node[@"content"];
@@ -97,8 +121,9 @@ NSArray<NSString *> *RFArchiveMissingNames(NSData *data) {
   if (!data.length) return @[];
   id json = [NSJSONSerialization JSONObjectWithData:data options:0 error:NULL];
   NSMutableOrderedSet *names = [NSMutableOrderedSet orderedSet];
+  NSSet *authorErrors = RFArchiveAuthorErrorNodes(json);
   RFArchiveEachItem(json, ^(NSMutableDictionary *item) {
-    NSString *name = RFArchiveMissingName(item);
+    NSString *name = RFArchiveMissingName(item, authorErrors);
     if (name) [names addObject:name];
   });
   return names.array;
@@ -178,9 +203,15 @@ static NSUInteger RFBareLinkEnd(NSString *text, NSUInteger start) {
 
 static void RFParseInline(NSString *text, NSInteger format, RFRichInline *out);
 
+// Whether text has prefix at i, without copying the rest of the text (this runs for every character).
+static BOOL RFHasAt(NSString *text, NSUInteger i, NSString *prefix) {
+  return i + prefix.length <= text.length &&
+         [text compare:prefix options:NSLiteralSearch range:NSMakeRange(i, prefix.length)] == NSOrderedSame;
+}
+
 // Text between a delimiter at i and its closing one, or nil when it isn't closed.
 static NSString *RFDelimited(NSString *text, NSUInteger i, NSString *delimiter, NSUInteger *after) {
-  if (![[text substringFromIndex:i] hasPrefix:delimiter]) return nil;
+  if (!RFHasAt(text, i, delimiter)) return nil;
   NSUInteger start = i + delimiter.length;
   if (start >= text.length || [NSCharacterSet.whitespaceCharacterSet characterIsMember:[text characterAtIndex:start]]) return nil;
   NSRange close = [text rangeOfString:delimiter options:0 range:NSMakeRange(start, text.length - start)];
@@ -198,7 +229,6 @@ static void RFParseInline(NSString *text, NSInteger format, RFRichInline *out) {
   NSUInteger i = 0;
   while (i < text.length) {
     unichar c = [text characterAtIndex:i];
-    NSString *rest = [text substringFromIndex:i];
     BOOL wordStart = i == 0 || !RFIsWordChar([text characterAtIndex:i - 1]);
     NSUInteger after = 0;
     NSString *inner = nil;
@@ -221,7 +251,7 @@ static void RFParseInline(NSString *text, NSInteger format, RFRichInline *out) {
         }
       }
     }
-    if (wordStart && ([rest hasPrefix:@"https://"] || [rest hasPrefix:@"http://"])) { // a bare link
+    if (wordStart && (RFHasAt(text, i, @"https://") || RFHasAt(text, i, @"http://"))) { // a bare link
       NSUInteger end = RFBareLinkEnd(text, i);
       NSString *url = [text substringWithRange:NSMakeRange(i, end - i)];
       flush();
@@ -264,7 +294,7 @@ static void RFParseInline(NSString *text, NSInteger format, RFRichInline *out) {
       i = after;
       continue;
     }
-    if ([rest hasPrefix:@">!"]) {
+    if (RFHasAt(text, i, @">!")) {
       NSRange close = [text rangeOfString:@"!<" options:0 range:NSMakeRange(i + 2, text.length - i - 2)];
       if (close.location != NSNotFound) {
         [plain appendString:[text substringWithRange:NSMakeRange(i + 2, close.location - i - 2)]];
@@ -409,13 +439,6 @@ NSString *RFArchiveRichText(NSString *markdown, NSString *label) {
 
 #pragma mark - Restoring
 
-static NSObject *RFArchiveBadgeIconLock(void) {
-  static NSObject *lock;
-  static dispatch_once_t once;
-  dispatch_once(&once, ^{ lock = [NSObject new]; });
-  return lock;
-}
-
 static NSDictionary *RFArchiveContent(NSString *body, NSString *label) {
   NSString *markdown = [NSString stringWithFormat:@"*%@*\n\n%@", label, body];
   NSString *preview = [[body stringByReplacingOccurrencesOfString:@"\n" withString:@" "]
@@ -455,30 +478,6 @@ static NSDictionary *RFArchiveBadge(NSString *typename) {
       @"textColor" : @"LIGHT",
       @"type" : @"richtext",
     },
-  };
-}
-
-static NSString *gRFArchiveBadgeIcon;
-
-void RFArchiveSetBadgeIcon(NSString *url) {
-  @synchronized(RFArchiveBadgeIconLock()) {
-    gRFArchiveBadgeIcon = [url copy];
-  }
-}
-
-// The "Recovered" badge in the place of Reddit's achievement badges ("Top 1% Commenter"), as a tag with
-// an icon by the commenter's name. nil without an icon: one without makes the app drop the comments.
-static NSDictionary *RFArchiveAchievementBadge(void) {
-  NSString *icon;
-  @synchronized(RFArchiveBadgeIconLock()) {
-    icon = gRFArchiveBadgeIcon;
-  }
-  if (!icon.length) return nil;
-  return @{
-    @"__typename" : @"AchievementBadge",
-    @"accessibilityLabel" : @"Recovered from an archive",
-    @"image" : @{@"__typename" : @"MediaSource", @"url" : icon},
-    @"label" : @"Recovered",
   };
 }
 
@@ -574,8 +573,8 @@ static NSDictionary *RFArchiveDeletedPostComment(NSDictionary *post, NSDictionar
   [comment addEntriesFromDictionary:@{
     @"__typename" : @"Comment",
     @"annotations" : @{@"__typename" : @"CommentAnnotations", @"references" : @[], @"richtext" : content[@"richtext"]},
-    @"authorCommunityBadge" : RFArchiveAchievementBadge() ?: (id)NSNull.null,
-    @"authorFlair" : RFArchiveAchievementBadge() ? (id)NSNull.null : RFArchiveBadge(@"AuthorFlair"),
+    @"authorCommunityBadge" : NSNull.null,
+    @"authorFlair" : RFArchiveBadge(@"AuthorFlair"),
     @"authorInfo" : RFArchiveAuthor(copy) ?: (id)NSNull.null,
     @"awardings" : @[],
     @"commentPrivateInfo" : NSNull.null,
@@ -641,8 +640,8 @@ static NSDictionary *RFArchiveDeletedCommentWhole(NSDictionary *deleted, NSDicti
   [comment addEntriesFromDictionary:@{
     @"__typename" : @"Comment",
     @"annotations" : @{@"__typename" : @"CommentAnnotations", @"references" : @[], @"richtext" : content[@"richtext"]},
-    @"authorCommunityBadge" : RFArchiveAchievementBadge() ?: (id)NSNull.null,
-    @"authorFlair" : RFArchiveAchievementBadge() ? (id)NSNull.null : RFArchiveBadge(@"AuthorFlair"),
+    @"authorCommunityBadge" : NSNull.null,
+    @"authorFlair" : RFArchiveBadge(@"AuthorFlair"),
     @"authorInfo" : RFArchiveAuthor(copy) ?: (id)NSNull.null,
     @"awardings" : @[],
     @"commentPrivateInfo" : NSNull.null,
@@ -831,7 +830,6 @@ static NSDictionary *RFArchiveRealPost(NSDictionary *deleted, NSDictionary *copy
   NSMutableDictionary *privateStats = [post[@"postStatsPrivate"] isKindOfClass:NSMutableDictionary.class] ? post[@"postStatsPrivate"] : nil;
   for (NSString *key in [privateStats allKeys])
     if (![key isEqualToString:@"__typename"]) privateStats[key] = NSNull.null;
-  NSDictionary *achievement = RFArchiveAchievementBadge();
   NSNumber *score = [copy[@"score"] isKindOfClass:NSNumber.class] ? copy[@"score"] : @0;
   NSNumber *ratio = [copy[@"upvote_ratio"] isKindOfClass:NSNumber.class] ? copy[@"upvote_ratio"] : @1;
 
@@ -852,7 +850,7 @@ static NSDictionary *RFArchiveRealPost(NSDictionary *deleted, NSDictionary *copy
   // Plain, locked and recovered. The archived flag makes the app say votes and comments can't be added.
   [post addEntriesFromDictionary:@{
     @"__typename" : @"SubredditPost",
-    @"authorCommunityBadge" : achievement ?: (id)NSNull.null,
+    @"authorCommunityBadge" : NSNull.null,
     @"authorFlair" : NSNull.null,
     @"authorOnlyInfo" : NSNull.null,
     @"automatedFeedback" : NSNull.null,
@@ -863,7 +861,7 @@ static NSDictionary *RFArchiveRealPost(NSDictionary *deleted, NSDictionary *copy
     @"devvit" : NSNull.null,
     @"distinguishedAs" : NSNull.null,
     @"domain" : link ? linkDomain : [@"self." stringByAppendingString:communityName],
-    @"flair" : achievement ? (id)NSNull.null : RFArchiveBadge(@"PostFlair"),
+    @"flair" : RFArchiveBadge(@"PostFlair"),
     @"gallery" : NSNull.null,
     @"isActiveComments" : @NO,
     @"isArchived" : @YES,
@@ -925,6 +923,7 @@ NSData *RFArchiveRestoredPostPage(NSData *data, NSDictionary<NSString *, NSDicti
   if (!data.length || !archived.count) return nil;
   id json = [NSJSONSerialization JSONObjectWithData:data options:NSJSONReadingMutableContainers error:NULL];
   if (!json) return nil;
+  NSSet *authorErrors = RFArchiveAuthorErrorNodes(json); // before posts are dropped and the paths move
   __block BOOL changed = RFArchiveDropDeletedPosts(json, archived);
   // A post its author deleted, on its own page: with a live post of its community to copy (only given
   // when it can be made whole, the same for both answers), the post answer gets the whole post, and the
@@ -946,7 +945,7 @@ NSData *RFArchiveRestoredPostPage(NSData *data, NSDictionary<NSString *, NSDicti
   RFArchiveEachItem(json, ^(NSMutableDictionary *item) {
     if ([item[@"__typename"] isEqual:@"DeletedSubredditPost"]) return; // nothing to fill in
     if (item == realPost) return; // made whole already (its author can be null, which looks deleted)
-    NSString *name = RFArchiveMissingName(item);
+    NSString *name = RFArchiveMissingName(item, authorErrors);
     NSDictionary *copy = name ? archived[name] : nil;
     if (![copy isKindOfClass:NSDictionary.class]) return;
     if ([item[@"__typename"] isEqual:@"DeletedComment"]) {
@@ -973,12 +972,10 @@ NSData *RFArchiveRestoredPostPage(NSData *data, NSDictionary<NSString *, NSDicti
     // Reddit's app shows it as removed whenever it says who removed it.
     item[@"removedByCategory"] = NSNull.null;
     if (![item[@"authorInfo"] isKindOfClass:NSDictionary.class]) item[@"authorInfo"] = RFArchiveAuthor(copy) ?: (id)NSNull.null;
-    // The badge goes where Reddit's achievement badges go, by the name, which needs an icon. Without
-    // one: a post's coloured tag when it has none of its own, otherwise author flair (which the app
-    // shows as plain text by the name).
-    NSDictionary *achievement = RFArchiveAchievementBadge();
-    if (achievement) item[@"authorCommunityBadge"] = achievement;
-    else if (RFArchiveIsPost(item) && ![item[@"flair"] isKindOfClass:NSDictionary.class]) item[@"flair"] = RFArchiveBadge(@"PostFlair");
+    // The badge: a post's coloured tag when it has none of its own, otherwise author flair (which the
+    // app shows as plain text by the name). Not Reddit's achievement badges: since Reddit 2026.49.0
+    // the app shows every one of them as "Top Contributor", whatever its label and icon.
+    if (RFArchiveIsPost(item) && ![item[@"flair"] isKindOfClass:NSDictionary.class]) item[@"flair"] = RFArchiveBadge(@"PostFlair");
     else item[@"authorFlair"] = RFArchiveBadge(@"AuthorFlair");
     changed = YES;
   });
@@ -1067,7 +1064,7 @@ static void RFArchiveLookUp(NSString *kind, NSArray<NSString *> *names, void (^d
                          RFArchiveNoteAnswer(http, error, NO);
                          return done(nil);
                        }
-                       id json = [NSJSONSerialization JSONObjectWithData:data options:0 error:NULL];
+                       id json = data.length ? [NSJSONSerialization JSONObjectWithData:data options:0 error:NULL] : nil;
                        NSArray *items = [json isKindOfClass:NSDictionary.class] ? json[@"data"] : nil;
                        RFArchiveNoteAnswer(http, error, [items isKindOfClass:NSArray.class]);
                        if (![items isKindOfClass:NSArray.class]) return done(nil);
@@ -1135,7 +1132,9 @@ static void RFArchiveSearchOnce(NSURL *url, void (^done)(NSArray *items, NSInteg
   [[RFArchiveSession() dataTaskWithURL:url
                      completionHandler:^(NSData *data, NSURLResponse *response, NSError *error) {
                        NSHTTPURLResponse *http = [response isKindOfClass:NSHTTPURLResponse.class] ? (NSHTTPURLResponse *)response : nil;
-                       id json = http.statusCode == 200 ? [NSJSONSerialization JSONObjectWithData:data options:0 error:NULL] : nil;
+                       id json = !error && http.statusCode == 200 && data.length
+                                     ? [NSJSONSerialization JSONObjectWithData:data options:0 error:NULL]
+                                     : nil;
                        NSArray *items = [json isKindOfClass:NSDictionary.class] && [json[@"data"] isKindOfClass:NSArray.class] ? json[@"data"] : nil;
                        if (RFArchiveShouldWait(http)) RFArchiveWait(http);
                        RFArchiveNoteAnswer(http, error, items != nil);

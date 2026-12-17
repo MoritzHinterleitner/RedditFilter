@@ -40,14 +40,14 @@
       ],
       "versions": [
         {
-          "version": "2026.48.0",
-          "buildVersion": "681739",
-          "marketingVersion": "1.4.3 (Reddit 2026.48.0)",
-          "date": "2026-12-07",
-          "localizedDescription": "RedditFilter 1.4.3, built for Reddit 2026.48.0.\n\nNew in 1.4.3\n\n• Keep classic comment viewer: Reddit is testing a vertical feed of posts in full screen, where swiping up shows the next post. If Reddit moves your account to it, this keeps the classic viewer, where swiping up opens the comments and swiping sideways shows the next post. If your account has the classic viewer now, you won't see a change. It's on the Swipe gestures page and off by default. Close and reopen Reddit after changing it. By Vinceundco (#2).\n• Settings are tidier: what each switch does is now behind an ⓘ button next to it, instead of long notes under each group.\n• Games tab: turn it off to hide the Games tab Reddit adds to the tab bar. It's on the Appearance page, where Refresh button has moved too. Restart Reddit after changing it.\n• Backups include the new switches.\n\nFixes\n\n• Favourite followed users: the star next to a followed user in the side menu works again. Reddit's servers turn it down, so Reddit said \"Sorry, can't reach Reddit\", in the official app too. RedditFilter now makes the change through Reddit's older favourites request. This is always on.",
-          "downloadURL": "https://github.com/and101/RedditFilter/releases/download/v2026.48.0-1.4.3/RedditFilter_2026.48.0-1.4.3.ipa",
-          "size": 148839352,
-          "sha256": "7a7438f8614a14fe4429ac568913aea8a6c3131cb0961d2fc47dd0f491cbf6b1",
+          "version": "2026.50.0",
+          "buildVersion": "688210",
+          "marketingVersion": "1.4.5 (Reddit 2026.50.0)",
+          "date": "2026-12-15",
+          "localizedDescription": "RedditFilter 1.4.5, built for Reddit 2026.50.0.\n\nNew in 1.4.5\n\n• Notifications prompt: turn it off to hide Reddit's pop-ups asking you to turn on notifications, such as when you open the app or after you comment. You can still turn notifications on in Reddit's settings. It's on the Appearance page (#10).\n• With VoiceOver or Switch Control, use Open RedditFilter on the side menu button on Home.\n• If Reddit shows a short list of posts in one feed card, your NSFW and Scores settings apply there too, along with title matches and website rules from Keywords.\n• Backups include the new switch.\n\nFixes\n\n• Pulling down on a profile's Comments tab now loads new comments. Reddit's app was showing the ones it already had.\n• With Show removed, recovered posts and comments now show a \"Recovered\" label where Reddit had been showing \"Top Contributor\". RedditFilter also leaves live posts alone when Reddit can't load the author's name.\n• Backup: before you import a file, it now lists only what's in it, and names any switches it turns on that contact other services. If the import changes Sort Following or Keep classic comment viewer, it asks you to restart Reddit.\n• If you leave Log in with browser part-way through, your next password login uses the details you enter.\n• Keep feed position: after you switch accounts, comment positions and Home posts from the previous account no longer carry over.\n• Keywords scrolls to and highlights an existing keyword if you try to add it again on its own.\n• The Archive check in Diagnostics now reports recent failures even if an earlier lookup worked.\n• Check for updates gives jailbreak users instructions for updating through their package manager or GitHub.",
+          "downloadURL": "https://github.com/and101/RedditFilter/releases/download/v2026.50.0-1.4.5/RedditFilter_2026.50.0-1.4.5.ipa",
+          "size": 150516042,
+          "sha256": "7971176454b47180419a96aaec6bf0da13deb5b94d4aefeda89b13048c384bd5",
           "minOSVersion": "16.0"
         }
       ],
