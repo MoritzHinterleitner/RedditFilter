@@ -136,14 +136,19 @@ static void Compare(id before, id after, NSString *path, NSString *key, NSString
     }
     if (list.count != oldList.count) {
       BOOL emptied = !list.count && [EmptiedLists() containsObject:key ?: @""];
-      // Search ads are taken out of their list; nothing else may be.
+      // Ads in search results and the media viewer's next posts are taken out of their list; nothing else may be.
       NSUInteger ads = 0;
       for (id item in oldList)
         if (AdMarker(Dict(item)) || AdMarker(Dict(Dict(item)[@"node"]))) ads++;
-      BOOL searchAds = [op hasPrefix:@"Search"] && ads && list.count == oldList.count - ads;
+      BOOL listAds = ([op hasPrefix:@"Search"] || [op hasSuffix:@"RecommendedMedia"]) && ads && list.count == oldList.count - ads;
       // Dropped so the app loads Home in a way the filter can see (RFAdLeakExperiments).
       BOOL experiments = [key isEqualToString:@"experimentVariants"] && list.count < oldList.count;
-      if (!emptied && !searchAds && !experiments)
+      // Related posts and answers are taken off a post page with Recommended on.
+      NSUInteger related = 0;
+      for (id item in oldList)
+        if ([@[ @"RelatedPostsFeedUnit", @"RelatedAnswersFeedUnit" ] containsObject:Type(Dict(item)[@"node"])]) related++;
+      BOOL withoutRelated = [path hasSuffix:@"detailComponents.components.edges"] && related && list.count == oldList.count - related;
+      if (!emptied && !listAds && !experiments && !withoutRelated)
         [problems addObject:[NSString stringWithFormat:@"%@: list length %lu -> %lu", path, (unsigned long)oldList.count, (unsigned long)list.count]];
       return;
     }
@@ -174,7 +179,14 @@ static void Compare(id before, id after, NSString *path, NSString *key, NSString
     [problems addObject:[path stringByAppendingString:@": an object is gone"]];
     return;
   }
+  // A card the filter hid: emptied, with IDs that aren't a post's. With a post's ID, swiping sideways on a
+  // post page would still open it. (An ad already emptied counts too: captures can come from a filtered app.)
+  BOOL hidCard = [Type(dict) isEqualToString:@"CellGroup"] && IsHiddenAd(dict) && (!IsHiddenAd(oldDict) || (AdMarker(oldDict) && !AdMarker(dict)));
+  for (NSString *name in hidCard ? @[ @"id", @"groupId" ] : @[])
+    if ([oldDict[name] isKindOfClass:NSString.class] && [dict[name] isEqual:oldDict[name]])
+      [problems addObject:[NSString stringWithFormat:@"%@.%@: a hidden card still has its post's ID", path, name]];
   for (NSString *name in oldDict) {
+    if (hidCard && [name isEqualToString:@"adPayload"] && dict[name] == NSNull.null) continue;
     if (!dict[name]) [problems addObject:[NSString stringWithFormat:@"%@.%@: field removed", path, name]];
     else Compare(oldDict[name], dict[name], [NSString stringWithFormat:@"%@.%@", path, name], name, op, problems);
   }
@@ -185,13 +197,15 @@ static void Compare(id before, id after, NSString *path, NSString *key, NSString
 
 #pragma mark - Posts
 
-// The posts (not ads) in a response's feed lists, and how many still show.
+// The posts (not ads) in a response's feed lists, and how many still show. Not a post page's related posts,
+// as Recommended is meant to hide them.
 static void CountPosts(id object, NSUInteger *shown) {
   if (List(object)) {
     for (id item in object) CountPosts(item, shown);
     return;
   }
   NSDictionary *dict = Dict(object);
+  if ([Type(dict) isEqualToString:@"RelatedPostsFeedUnit"]) return;
   for (id edge in List(dict[@"edges"])) {
     NSDictionary *node = Dict(Dict(edge)[@"node"]);
     if (AdMarker(node)) continue;
@@ -240,9 +254,10 @@ int main(int argc, char **argv) {
         {@"Awards", {.awards = YES}},
         {@"Scores", {.scores = YES}},
         {@"AutoMod", {.automod = YES}},
+        {@"Pinned comments", {.pinnedComments = YES}},
         {@"Videos for you", {.videosForYou = YES}},
         {@"Extra cards", {.extraCards = YES}},
-        {@"everything", {.promoted = YES, .recommended = YES, .nsfw = YES, .awards = YES, .scores = YES, .automod = YES,
+        {@"everything", {.promoted = YES, .recommended = YES, .nsfw = YES, .awards = YES, .scores = YES, .automod = YES, .pinnedComments = YES,
                          .videosForYou = YES, .extraCards = YES}, YES},
     };
     const size_t filterCount = sizeof(filters) / sizeof(filters[0]);

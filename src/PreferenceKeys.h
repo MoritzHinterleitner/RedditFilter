@@ -11,6 +11,7 @@
 #define kRedditFilterAwards @"kRedditFilterAwards"
 #define kRedditFilterScores @"kRedditFilterScores"
 #define kRedditFilterAutoCollapseAutoMod @"kRedditFilterAutoCollapseAutoMod"
+#define kRedditFilterCollapsePinned @"kRedditFilterCollapsePinned"
 #define kRedditFilterSwipeToCollapse @"kRedditFilterSwipeToCollapse"
 #define kRedditFilterSwipeCollapseHaptics @"kRedditFilterSwipeCollapseHaptics"
 #define kRedditFilterTapToCollapse @"kRedditFilterTapToCollapse" // with swipe on, keep tap and long press too
@@ -24,6 +25,7 @@
 #define kRedditFilterCommunitiesTab @"kRedditFilterCommunitiesTab" // hide the Communities tab in the tab bar
 #define kRedditFilterBananaCounter @"kRedditFilterBananaCounter" // stop Reddit's Banana Counter Live Activity
 #define kRedditFilterNotificationsPrompt @"kRedditFilterNotificationsPrompt" // hide Reddit's prompt asking to turn on notifications
+#define kRedditFilterLiquidGlass @"kRedditFilterLiquidGlass" // turn off iOS's Liquid Glass design in the app
 #define kRedditFilterTranslations @"kRedditFilterTranslations" // ask Reddit not to machine-translate posts and comments
 #define kRedditFilterSideMenuRecent @"kRedditFilterSideMenuRecent" // hide "Recently visited" in the side menu
 #define kRedditFilterSideMenuGames @"kRedditFilterSideMenuGames" // hide "Games on Reddit" in the side menu
@@ -50,6 +52,7 @@
 #define kRedditFilterCheckUpdates @"kRedditFilterCheckUpdates"
 #define kRedditFilterArchiveProfiles @"kRedditFilterArchiveProfiles" // with Show removed: fill hidden profiles from the archive
 #define kRedditFilterArchiveRestore @"kRedditFilterArchiveRestore" // put back removed posts' and comments' text from an archive
+#define kRedditFilterArchiveAsk @"kRedditFilterArchiveAsk" // with Show removed: only for posts you tap its button on
 #define kRedditFilterCleanShareLinks @"kRedditFilterCleanShareLinks" // share plain links, not Reddit's /s/ ones
 #define kRedditFilterBlockTrackers @"kRedditFilterBlockTrackers" // answer analytics, ad and crash-report requests on the device
 #define kRedditFilterDiagnostics @"kRedditFilterDiagnostics" // record schema paths for bug reports

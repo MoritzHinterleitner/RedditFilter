@@ -8,6 +8,7 @@
 #import "FeedPosition.h"
 #import "JSONFilter.h"
 #import "LinkPanel.h"
+#import "LiquidGlass.h"
 #import "RefreshPill.h"
 #import "HomeStartFeed.h"
 #import "Preferences.h"
@@ -23,6 +24,7 @@
 #import "SavedPosts.h"
 #import "ArchiveRestore.h"
 #import "ArchiveProfiles.h"
+#import "ArchiveAsk.h"
 #import "NotificationsPrompt.h"
 
 #pragma mark - Preferences
@@ -44,6 +46,7 @@ extern "C" void RFReloadPreferences(void) {
   prefs.awards = [defaults boolForKey:kRedditFilterAwards];
   prefs.scores = [defaults boolForKey:kRedditFilterScores];
   prefs.automod = [defaults boolForKey:kRedditFilterAutoCollapseAutoMod];
+  prefs.pinnedComments = [defaults boolForKey:kRedditFilterCollapsePinned];
   prefs.videosForYou = [defaults boolForKey:kRedditFilterVideosForYou];
   prefs.extraCards = [defaults boolForKey:kRedditFilterExtraCards];
   NSArray *keywords = [defaults arrayForKey:kRedditFilterKeywords];
@@ -56,6 +59,8 @@ extern "C" void RFReloadPreferences(void) {
   prefs.redgifsHDWiFiOnly = [defaults boolForKey:kRedditFilterRedgifsHDWiFiOnly];
   prefs.cleanShareLinks = [defaults boolForKey:kRedditFilterCleanShareLinks];
   prefs.archiveRestore = [defaults boolForKey:kRedditFilterArchiveRestore];
+  prefs.archiveAsk = prefs.archiveRestore && [defaults boolForKey:kRedditFilterArchiveAsk];
+  RFArchiveAskSetOn(prefs.archiveAsk);
   prefs.archiveProfiles = prefs.archiveRestore && [defaults boolForKey:kRedditFilterArchiveProfiles];
   prefs.followingSort = [defaults boolForKey:kRedditFilterFollowingSort];
   prefs.classicCommentViewer = [defaults boolForKey:kRedditFilterClassicCommentViewer];
@@ -426,7 +431,7 @@ static void RFArchiveDeletedPostDecision(NSURLSession *session, NSURLRequest *re
   };
   @synchronized(waiting) {
     NSDictionary *kept = decided[key];
-    if (kept && -[kept[@"at"] timeIntervalSinceNow] < 600) return hand(kept);
+    if (kept && -[kept[@"at"] timeIntervalSinceNow] < [kept[@"for"] doubleValue]) return hand(kept);
     BOOL first = !waiting[key];
     if (first) waiting[key] = [NSMutableArray array];
     [waiting[key] addObject:hand];
@@ -446,12 +451,16 @@ static void RFArchiveDeletedPostDecision(NSURLSession *session, NSURLRequest *re
     NSMutableDictionary *decision = [NSMutableDictionary dictionaryWithObject:[NSDate date] forKey:@"at"];
     if (decisionCopy) decision[@"copy"] = decisionCopy;
     if (decisionLive) decision[@"live"] = decisionLive;
+    // With no answer from the archive, only long enough for the post and its comments to agree, so asking
+    // again (its button comes back after a couple of seconds, ArchiveAsk.x) looks it up again.
+    BOOL answered = decisionCopy || [RFArchiveWithoutCopy(@[ postName ]) containsObject:postName];
+    decision[@"for"] = answered ? @600 : @2;
     NSArray *blocks;
     @synchronized(waiting) {
       blocks = waiting[key];
       [waiting removeObjectForKey:key];
       for (NSString *old in [decided allKeys])
-        if (-[decided[old][@"at"] timeIntervalSinceNow] >= 600) [decided removeObjectForKey:old];
+        if (-[decided[old][@"at"] timeIntervalSinceNow] >= [decided[old][@"for"] doubleValue]) [decided removeObjectForKey:old];
       if (keep) decided[key] = decision;
     }
     for (void (^block)(NSDictionary *) in blocks) block(decision);
@@ -770,6 +779,8 @@ static BOOL RFIsAPIHost(NSString *host) {
   // a profile isn't dropped again), but not RedditFilter's own, which check what Reddit really says.
   // A post its author deleted is copied from a live post of its community, asked for the way the app
   // asks for posts.
+  // Only when asked: a post's page waits for its "Show removed" button (ArchiveAsk.x), and the details of
+  // posts on a feed use only what the archive has already sent.
   BOOL ownRequest = [NSURLProtocol propertyForKey:kRFOwnRequest inRequest:request] != nil;
   if (prefs.archiveRestore && [operation isEqualToString:@"PostInfoById"] && !ownRequest) RFRememberPostInfoRequest(request);
   if (prefs.archiveRestore && !ownRequest &&
@@ -777,10 +788,30 @@ static BOOL RFIsAPIHost(NSString *host) {
        [operation isEqualToString:@"FeedPostDetailsByIds"])) {
     NSDictionary *commentVariables = RFArchiveRequestVariables(request);
     BOOL firstCommentsPage = ![commentVariables[@"after"] isKindOfClass:NSString.class] && ![commentVariables[@"cursor"] isKindOfClass:NSString.class];
+    BOOL ask = prefs.archiveAsk, details = [operation isEqualToString:@"FeedPostDetailsByIds"];
+    BOOL comments = [operation isEqualToString:@"PostInfoByIdComments"];
+    NSString *postId = [commentVariables[@"id"] isKindOfClass:NSString.class] ? commentVariables[@"id"] : nil;
+    // What the button says goes by what was asked for after its tap, not a request already on its way.
+    BOOL afterTap = ask && !details && RFArchiveAskAllows(postId);
     NSURLSession *session = self;
     void (^appHandler)(NSData *, NSURLResponse *, NSError *) = completionHandler;
     completionHandler = ^(NSData *data, NSURLResponse *response, NSError *error) {
       NSArray *missing = RFIsOK(response, error) ? RFArchiveMissingNames(data) : nil;
+      if (ask && details && missing.count) {
+        NSData *known = RFArchiveRestoredPostPage(data, RFArchiveCachedCopies(missing), NO, nil, NO);
+        if (known) known = RFFilteredResponseData(known, operation, prefs) ?: known;
+        return appHandler(known ?: data, response, error);
+      }
+      BOOL asked = ask && !details && RFArchiveAskAllows(postId);
+      if (ask && !asked) {
+        RFArchiveAskNoteMissing(postId, missing);
+        return appHandler(data, response, error);
+      }
+      if (afterTap && !missing.count) {
+        if (RFIsOK(response, error)) RFArchiveAskFinished(postId, comments, YES, NO);
+        // The app cancels a request to send another.
+        else if (error.code != NSURLErrorCancelled) RFArchiveAskFailed(postId);
+      }
       if (!missing.count) return appHandler(data, response, error);
       // Handed back on the queue the app expects it on.
       NSOperationQueue *queue = NSOperationQueue.currentQueue;
@@ -822,6 +853,15 @@ static BOOL RFIsAPIHost(NSString *host) {
           NSUInteger before = missing.count, after = RFArchiveMissingNames(restored).count;
           RFArchiveNote(RFArchiveEventRestored, before > after ? before - after : 0);
         }
+        if (afterTap) {
+          NSMutableSet *unanswered = [NSMutableSet setWithArray:missing];
+          [unanswered minusSet:[NSSet setWithArray:found.allKeys ?: @[]]];
+          [unanswered minusSet:RFArchiveWithoutCopy(missing)];
+          RFArchiveAskFinished(postId, comments, !unanswered.count, restored != nil);
+        }
+        // What the archive doesn't have says so (after the count above, which it isn't part of).
+        NSData *labelled = RFArchiveLabelled(restored ?: data, RFArchiveWithoutCopy(missing));
+        if (labelled) restored = labelled;
         // What came back hasn't been through the filters (keywords, hidden scores and the rest).
         if (restored) restored = RFFilteredResponseData(restored, operation, prefs) ?: restored;
         void (^hand)(void) = ^{
@@ -1501,6 +1541,7 @@ static void RFArchiveObserve(RFArchiveEvent event, NSUInteger count) {
     kRedditFilterAwards : @NO,
     kRedditFilterScores : @NO,
     kRedditFilterAutoCollapseAutoMod : @NO,
+    kRedditFilterCollapsePinned : @NO,
     kRedditFilterSwipeToCollapse : @NO,
     kRedditFilterSwipeCollapseHaptics : @YES,
     kRedditFilterTapToCollapse : @NO,
@@ -1529,6 +1570,7 @@ static void RFArchiveObserve(RFArchiveEvent event, NSUInteger count) {
     kRedditFilterCheckUpdates : @YES,
     kRedditFilterCleanShareLinks : @NO,
     kRedditFilterArchiveRestore : @NO,
+    kRedditFilterArchiveAsk : @NO,
     kRedditFilterArchiveProfiles : @NO,
     kRedditFilterBlockTrackers : @NO,
     kRedditFilterClassicCommentViewer : @NO,
@@ -1536,6 +1578,7 @@ static void RFArchiveObserve(RFArchiveEvent event, NSUInteger count) {
     kRedditFilterBananaCounter : @NO,
     kRedditFilterNotificationsPrompt : @NO,
     kRedditFilterCommunitiesTab : @NO,
+    kRedditFilterLiquidGlass : @NO,
     kRedditFilterTranslations : @NO,
     kRedditFilterSideMenuRecent : @NO,
     kRedditFilterSideMenuGames : @NO,
@@ -1543,6 +1586,7 @@ static void RFArchiveObserve(RFArchiveEvent event, NSUInteger count) {
     kRedditFilterSideMenuRedditPro : @NO,
   }];
   RFReloadPreferences();
+  if ([NSUserDefaults.standardUserDefaults boolForKey:kRedditFilterLiquidGlass]) RFTurnOffLiquidGlass();
   RFApplyGamesTabSwitch(globalPrefs.gamesTab);
   if (globalPrefs.promoted || globalPrefs.followingSort || globalPrefs.classicCommentViewer) RFCleanCachedExperiments();
 

@@ -28,6 +28,8 @@
 #import <os/lock.h>
 #import "FeedCache.h"
 #import "FeedPosition.h"
+#import "LiquidGlass.h"
+#import "RedditTheme.h"
 #import "ScreenRestore.h"
 
 typedef NS_ENUM(NSInteger, RFLastClose) {
@@ -1426,6 +1428,8 @@ static BOOL RFScrollComments(UIViewController *post, NSDictionary *plan);
 @interface RFJumpButton : NSObject
 @end
 
+NSNotificationName const RFScreenRestoreJumpDidChangeNotification = @"RFScreenRestoreJumpDidChange";
+
 static UIButton *gJumpButton;
 static NSTimer *gJumpTimer;
 static NSDate *gJumpStart, *gJumpOffered;
@@ -1448,6 +1452,7 @@ static void RFHideJump(NSTimeInterval delay) {
       }
       completion:^(BOOL finished) {
         [button removeFromSuperview];
+        [NSNotificationCenter.defaultCenter postNotificationName:RFScreenRestoreJumpDidChangeNotification object:nil];
       }];
 }
 
@@ -1610,15 +1615,18 @@ static void RFJumpTick(void) {
 @end
 
 static UIButtonConfiguration *RFJumpConfiguration(void) {
-  // Liquid Glass on iOS 26, otherwise a filled capsule in the system's grouped background.
+  // Liquid Glass on iOS 26 unless it's turned off, otherwise a filled capsule in the system's grouped background.
   UIButtonConfiguration *config = nil;
   SEL glass = NSSelectorFromString(@"glassButtonConfiguration");
-  if ([UIButtonConfiguration respondsToSelector:glass])
+  if (RFLiquidGlassIsOn() && [UIButtonConfiguration respondsToSelector:glass])
     config = ((UIButtonConfiguration * (*)(id, SEL))objc_msgSend)(UIButtonConfiguration.class, glass);
   if (!config) {
     config = [UIButtonConfiguration filledButtonConfiguration];
     config.baseBackgroundColor = UIColor.secondarySystemGroupedBackgroundColor;
     config.baseForegroundColor = UIColor.labelColor;
+    // Or its edge can't be seen on a white page.
+    config.background.strokeColor = UIColor.separatorColor;
+    config.background.strokeWidth = 1;
   }
   config.cornerStyle = UIButtonConfigurationCornerStyleCapsule;
   config.image = [UIImage systemImageNamed:@"arrow.down"];
@@ -1636,6 +1644,9 @@ static UIButtonConfiguration *RFJumpConfiguration(void) {
   };
   return config;
 }
+
+UIButtonConfiguration *RFScreenRestoreButtonConfiguration(void) { return RFJumpConfiguration(); }
+BOOL RFScreenRestoreOffersJump(void) { return gJumpButton != nil; }
 
 static void RFOfferJump(NSInteger tries) {
   UIViewController *post = gJumpScreen;
@@ -1657,12 +1668,14 @@ static void RFOfferJump(NSInteger tries) {
   [button addTarget:RFJumpButton.class action:@selector(jump:) forControlEvents:UIControlEventTouchUpInside];
   gJumpButton = button;
   UIView *container = post.view;
+  RFFollowRedditTheme(button);
   [container addSubview:button];
   RFSetJumpLook(@"Back to where you were", NO);
   // Above the comment bar, like the system's "new messages" pills.
   button.center = CGPointMake(container.bounds.size.width / 2,
                               container.bounds.size.height - container.safeAreaInsets.bottom - 72 - button.bounds.size.height / 2);
   button.autoresizingMask = UIViewAutoresizingFlexibleLeftMargin | UIViewAutoresizingFlexibleRightMargin | UIViewAutoresizingFlexibleTopMargin;
+  [NSNotificationCenter.defaultCenter postNotificationName:RFScreenRestoreJumpDidChangeNotification object:nil];
   if (!UIAccessibilityIsReduceMotionEnabled()) {
     button.alpha = 0;
     button.transform = CGAffineTransformMakeTranslation(0, 12);
@@ -1820,6 +1833,7 @@ static void RFShowCover(UIWindow *window) {
   // Taps don't reach the screens changing underneath (only Skip does).
   gCover = [[UIView alloc] initWithFrame:window.bounds];
   gCover.userInteractionEnabled = YES;
+  gCover.overrideUserInterfaceStyle = RFRedditStyleAtLaunch();
   // Plain until it's known to be the same account (the picture is of that account's screen).
   gCover.backgroundColor = UIColor.systemBackgroundColor;
   // Loaded once it's the same account.

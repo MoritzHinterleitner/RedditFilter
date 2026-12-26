@@ -9,6 +9,8 @@ FeedPostDetailsByIds
 PostInfoById
 PostInfoByIdComments
 PdpCommentsAds
+RecommendedMedia
+OptimizedRecommendedMedia
 # Response fields and types
 homeV3
 postsInfoByIds
@@ -27,11 +29,13 @@ CommunityRecommendationsUnitCell
 # Long pressing the sidebar button opens RedditFilter
 reddit_community__community_drawer__bar_button
 RPLTopAppBarButton
+_TtC13RPLComponents9RPLButton
 CarouselCommunityRecommendationsFeedUnit
 MerchandisingUnitCell
 FeedSurvey
 isScoreHidden
 isInitiallyCollapsed
+isStickied
 recommendationContext
 # Saved full-post request (JSONFilter.m)
 1132d4d8ebafddf39954cdadcde486c98b5745658af005708ca5bb9a662726e1
@@ -108,8 +112,12 @@ reddit_post__promoted_post__overflow_button
 reddit_feed__post__classic_view_post_title
 reddit_feed__post__title_text
 UpdatePostSaveState
-# Ad-leaking experiments, removed from GetAllExperimentVariants and the cached ExperimentVariants
+# Ad-leaking experiments, removed from the experiment answers and the cached ExperimentVariants
 GetAllExperimentVariants
+GetAllExperimentVariantsAndProperties
+GetFirstLaunchExperimentVariants
+GetFirstLaunchExperimentVariantsAndProperties
+experimentsAndProperties
 experimentVariants
 ios_home_feed_defer_query
 # Following sort: Reddit's own sort menu on the Following tab, given to the account (JSONFilter.m)
@@ -140,6 +148,9 @@ bodyTextColor
 metaTextColor
 contentStrong
 contentWeak
+# Reddit's Dark Mode settings, for the cover while it launches (RedditTheme.m)
+kAutoThemeEnabledKey
+kUseNightKey
 # Show removed posts and comments (ArchiveRestore.m): how Reddit marks them, and what is put back
 removedByCategory
 isRemoved
@@ -175,6 +186,9 @@ setIsBananaCounterOn:
 # Communities tab switch (Tweak.xm): the tab bar controller (the tab's ID, reddit_tab_bar__browse_button, is
 # put together at runtime, so it can't be checked here)
 _TtC10MainTabBar24MainTabBarControllerImpl
+# Liquid Glass off (LiquidGlass.m): Reddit's own checks, which pick its bars' layout
+$sSo8NSBundleC16RedditFoundationE20isLiquidGlassEnabledSbvg
+$s16RedditFoundation22LiquidGlassEnvironmentV7currentACvgZ
 # Translations off (Tweak.xm): the header that asks for machine-translated posts and comments
 X-Reddit-Translations
 # Side menu sections hidden (SideMenuSections.x): the sections' type (matched whatever module it's in) and

@@ -66,6 +66,17 @@ int main(void) {
     Check([lists[0][@"node"][@"presentation"] isEqual:@{@"isDefaultPresentation": @NO}], @"Keep the search list itself");
     Check([lists[1] isEqual:searchList[@"data"][@"search"][@"dynamic"][@"components"][@"main"][@"edges"][1]], @"Keep other search lists");
     Check([Filter(searchList, @"SearchDynamic", off) isEqual:searchList], @"Promoted off leaves ads in a search list");
+    // The full-screen media viewer's next posts, from either of its requests. Any other only has its ads marked hidden.
+    NSDictionary *mediaAd = @{@"node": @{@"__typename": @"AdPost", @"id": @"t3_ad", @"isHidden": @NO}};
+    NSDictionary *mediaPost = @{@"node": @{@"__typename": @"SubredditPost", @"id": @"t3_p", @"isHidden": @NO}};
+    NSDictionary *media = @{@"data": @{@"recommendedMediaFeed": @{@"elements": @{@"edges": @[mediaAd, mediaPost]}}}};
+    for (NSString *operation in @[@"RecommendedMedia", @"OptimizedRecommendedMedia"]) {
+      NSArray *mediaEdges = Filter(media, operation, ads)[@"data"][@"recommendedMediaFeed"][@"elements"][@"edges"];
+      Check([mediaEdges isEqual:@[mediaPost]], @"Take ads out of the media viewer's next posts, and keep the posts");
+      Check([Filter(media, operation, off) isEqual:media], @"Promoted off leaves the ads there");
+    }
+    NSArray *otherEdges = Filter(media, @"RenamedRecommendedMedia", ads)[@"data"][@"recommendedMediaFeed"][@"elements"][@"edges"];
+    Check(otherEdges.count == 2 && [otherEdges[0][@"node"][@"isHidden"] isEqual:@YES], @"Hide the ads if Reddit renames the request");
 
     // Block trackers.
     NSURL *(^U)(NSString *) = ^(NSString *s) { return [NSURL URLWithString:s]; };
@@ -154,6 +165,43 @@ int main(void) {
     Check(RFFeedRequestInSort([NSURLRequest requestWithURL:[NSURL URLWithString:@"https://gql-fed.reddit.com/"]], @"TOP", @"WEEK") == nil,
           @"Leave a request without a body alone");
 
+    // The same experiments with their properties, one level deeper (2026.50).
+    NSDictionary *(^Nested)(NSArray *) = ^(NSArray *variants) {
+      return @{@"data": @{@"experimentsAndProperties": @{@"__typename": @"ExperimentsAndProperties",
+                                                         @"defaultProperties": @[@{@"name": @"ios.x", @"value": @{@"boolValue": @NO}}],
+                                                         @"experimentVariants": variants}}};
+    };
+    NSDictionary *(^Full)(NSString *, NSString *) = ^(NSString *experiment, NSString *name) {
+      return @{@"__typename": @"ExperimentVariant", @"experimentName": experiment, @"id": @"12", @"name": name,
+               @"parentHoldoutGroup": @{@"experimentName": @"holdout"}, @"properties": @[@{@"name": @"p"}], @"version": @"2"};
+    };
+    NSDictionary *fullOther = Full(@"ios_home_feed_evo", @"enabled"), *fullDefer = Full(@"ios_home_feed_defer_query", @"defer"),
+                 *fullViewer = Full(@"ios_fbp_reimagine_m1", @"enabled"),
+                 *fullSort = Full(@"ios_for_you_following_sort_dropdown", @"control_1");
+    NSString *withProperties = @"GetAllExperimentVariantsAndProperties";
+    NSDictionary *nested = Nested(@[fullDefer, fullOther, fullViewer]);
+    Check([Filter(nested, withProperties, ads) isEqual:Nested(@[fullOther, fullViewer])],
+          @"Drop the deferred Home feed experiment from the answer with properties, keep the rest");
+    Check([Filter(nested, withProperties, (RFPrefs){.classicCommentViewer = YES}) isEqual:Nested(@[fullDefer, fullOther])],
+          @"Drop the vertical viewer from the answer with properties");
+    Check(RFFilteredResponseData([NSJSONSerialization dataWithJSONObject:nested options:0 error:NULL], withProperties, nsfw) == nil,
+          @"Leave the answer with properties alone with ads allowed");
+    NSDictionary *addedSort = @{@"__typename": @"ExperimentVariant", @"experimentName": @"ios_for_you_following_sort_dropdown",
+                                @"id": @"0", @"name": @"enabled", @"parentHoldoutGroup": NSNull.null, @"properties": @[], @"version": @"1"};
+    Check([Filter(Nested(@[fullOther]), withProperties, sorting) isEqual:Nested(@[fullOther, addedSort])],
+          @"Add the Following sort experiment with every field the answer has");
+    NSMutableDictionary *fullSwitched = [fullSort mutableCopy];
+    fullSwitched[@"name"] = @"enabled";
+    Check([Filter(Nested(@[fullSort]), withProperties, sorting) isEqual:Nested(@[fullSwitched])],
+          @"Switch the sort menu's variant in the answer with properties");
+    [NSUserDefaults.standardUserDefaults removeObjectForKey:@"RFSwitchedFollowingSortVariant"];
+    NSDictionary *noExperiments = @{@"data": @{@"experimentsAndProperties": NSNull.null}};
+    Check(RFFilteredResponseData([NSJSONSerialization dataWithJSONObject:noExperiments options:0 error:NULL], withProperties, ads) == nil,
+          @"Leave an empty answer alone");
+    Check([Filter(@{@"data": @{@"firstLaunch": @[fullDefer, fullOther]}}, @"GetFirstLaunchExperimentVariants", ads)
+              isEqual:@{@"data": @{@"firstLaunch": @[fullOther]}}],
+          @"Find a first-launch answer's list by what's in it");
+
     // Games tab: the account is told it isn't eligible, so the app leaves the tab out.
     RFPrefs games = {.gamesTab = YES};
     NSDictionary *eligible = @{@"data": @{@"identity": @{@"__typename": @"Identity", @"isGamesTabEligible": @YES}}};
@@ -235,6 +283,33 @@ int main(void) {
     RFSetFilterKeywords(@[]);
     Check([Filter(Feed(keywordCards), @"HomeFeedSdui", keywords) isEqual:Feed(keywordCards)], @"Cleared keywords hide nothing");
 
+    // Swiping sideways on a post page goes through the feed's posts by ID, hidden ones too if they keep theirs.
+    RFSetFilterKeywords(@[@"tesla"]);
+    NSDictionary *(^namedCard)(NSString *, id, id) = ^NSDictionary *(NSString *name, id cell, id payload) {
+      return @{@"__typename": @"CellGroup", @"id": [@"card-" stringByAppendingString:name], @"groupId": name, @"adPayload": payload, @"cells": @[cell]};
+    };
+    NSDictionary *title = @{@"__typename": @"TitleCell", @"title": @"Hello"};
+    NSDictionary *swiped = Feed(@[
+      namedCard(@"t3_ad", title, @{@"isBlankAd": @NO}),
+      namedCard(@"t3_nsfw", @{@"__typename": @"IndicatorsCell", @"indicators": @[@"NSFW"]}, NSNull.null),
+      namedCard(@"t3_word", @{@"__typename": @"TitleCell", @"title": @"My Tesla"}, NSNull.null),
+      namedCard(@"t3_kept", title, NSNull.null),
+    ]);
+    RFPrefs hiding = {.promoted = YES, .nsfw = YES, .keywords = YES};
+    for (NSString *op in @[@"HomeFeedSdui", @"SubredditFeedSdui"]) {
+      NSArray *edges = Filter(swiped, op, hiding)[@"data"][@"homeV3"][@"elements"][@"edges"];
+      Check(edges.count == 4, @"Keep hidden cards' places");
+      for (NSUInteger i = 0; i < 3; i++) {
+        NSDictionary *card = edges[i][@"node"], *original = [swiped valueForKeyPath:@"data.homeV3.elements.edges"][i][@"node"];
+        Check([card[@"cells"] count] == 0 && [card[@"adPayload"] isEqual:NSNull.null], @"Empty a hidden card");
+        Check([card[@"id"] isEqual:[@"redditfilter-" stringByAppendingString:original[@"id"]]] &&
+                  [card[@"groupId"] isEqual:[@"redditfilter-" stringByAppendingString:original[@"groupId"]]],
+              @"Leave no post ID on a hidden card");
+      }
+      Check([edges[3] isEqual:[swiped valueForKeyPath:@"data.homeV3.elements.edges"][3]], @"Leave a shown card's IDs alone");
+    }
+    RFSetFilterKeywords(@[]);
+
     NSDictionary *extras = Post(@{@"detailComponents": @{@"components": @{@"edges": @[
       @{@"node": @{@"__typename": @"RelatedAnswersFeedUnit"}},
       @{@"node": @{@"__typename": @"PostContent"}},
@@ -256,6 +331,57 @@ int main(void) {
       Check(pageEdges.count == 1 && [pageEdges[0][@"node"][@"__typename"] isEqual:@"PostContent"], @"Remove conversation ads from a post page's parts");
     }
     Check([Filter(pageAds, @"PostInfoById", recommended) isEqual:pageAds], @"Leave conversation ads to the ads switch");
+    // Post cards in units with a feed of their own: related posts at the end of a post page, and Perspectives.
+    RFSetFilterKeywords(@[ @"hideme" ]);
+    NSArray *unitCards = @[
+      @{@"node": namedCard(@"t3_ad", title, @{@"__typename": @"AdPayload"})},
+      @{@"node": namedCard(@"t3_word", @{@"__typename": @"TitleCell", @"title": @"hideme now"}, NSNull.null)},
+      @{@"node": namedCard(@"t3_kept", title, NSNull.null)},
+    ];
+    NSDictionary *relatedUnit = @{@"node": @{@"__typename": @"RelatedPostsFeedUnit", @"title": @"Related posts",
+                                             @"components": @{@"edges": unitCards}}};
+    NSDictionary *relatedPage = Post(@{@"detailComponents": @{@"components": @{@"edges": @[
+      @{@"node": @{@"__typename": @"CommentForestPlaceholderFeedElement"}}, relatedUnit
+    ]}}});
+    NSDictionary *perspectives = Post(@{@"perspectives": @{@"feed": @{@"edges": @[
+      @{@"node": @{@"__typename": @"PostPerspectivesFeedUnit", @"components": @{@"edges": unitCards}}}
+    ]}}});
+    void (^checkUnit)(NSArray *, NSString *) = ^(NSArray *cards, NSString *where) {
+      Check(cards.count == 3, [@"Keep the places of cards hidden in " stringByAppendingString:where]);
+      for (NSUInteger i = 0; i < 2; i++)
+        Check([cards[i][@"node"][@"cells"] count] == 0 && [cards[i][@"node"][@"id"] hasPrefix:@"redditfilter-"],
+              [@"Hide ads and keyword posts in " stringByAppendingString:where]);
+      Check([cards[2] isEqual:unitCards[2]], [@"Leave other posts alone in " stringByAppendingString:where]);
+    };
+    for (NSString *op in @[@"PostDetailComponents", @"PostInfoById"]) {
+      NSArray *parts = Filter(relatedPage, op, hiding)[@"data"][@"postInfoById"][@"detailComponents"][@"components"][@"edges"];
+      Check(parts.count == 2, @"Keep the related posts themselves");
+      checkUnit(parts[1][@"node"][@"components"][@"edges"], @"related posts");
+      Check([Filter(relatedPage, op, off) isEqual:relatedPage], @"Leave ads in related posts with the switch off");
+    }
+    NSArray *perspectivesUnits = Filter(perspectives, @"PostPerspectivesFeed", hiding)[@"data"][@"postInfoById"][@"perspectives"][@"feed"][@"edges"];
+    checkUnit(perspectivesUnits[0][@"node"][@"components"][@"edges"], @"Perspectives");
+    RFSetFilterKeywords(@[]);
+
+    // A crosspost of an ad: the ad is the card inside.
+    NSDictionary *(^crosspost)(id) = ^(id payload) {
+      return Feed(@[namedCard(@"t3_cross", @{@"__typename": @"CrossPostCell", @"innerPost": namedCard(@"t3_inner", title, payload)}, NSNull.null)]);
+    };
+    NSDictionary *adCrosspost = crosspost(@{@"__typename": @"AdPayload"}), *plainCrosspost = crosspost(NSNull.null);
+    NSDictionary *hiddenCrosspost = [Filter(adCrosspost, @"HomeFeedSdui", promotedOnly) valueForKeyPath:@"data.homeV3.elements.edges"][0][@"node"];
+    Check([hiddenCrosspost[@"cells"] count] == 0 && [hiddenCrosspost[@"id"] hasPrefix:@"redditfilter-"], @"Hide a crosspost of an ad");
+    Check([Filter(plainCrosspost, @"HomeFeedSdui", promotedOnly) isEqual:plainCrosspost], @"Keep other crossposts");
+
+    // A search result shown as a feed card.
+    NSDictionary *(^searchCard)(id) = ^(id payload) {
+      return @{@"__typename": @"SearchPost", @"id": payload == NSNull.null ? @"plain" : @"ad",
+               @"presentation": @{@"__typename": @"SearchFeedPostPresentation", @"cellGroup": namedCard(@"t3_s", title, payload)}};
+    };
+    NSDictionary *cardResults = @{@"data": @{@"search": @{@"dynamic": @{@"components": @{@"main": @{@"edges": @[
+        @{@"node": @{@"__typename": @"SearchListComponent",
+                     @"children": @[searchCard(@{@"__typename": @"AdPayload"}), searchCard(NSNull.null)]}}]}}}}}};
+    NSArray *cardLists = Filter(cardResults, @"SearchDynamic", promotedOnly)[@"data"][@"search"][@"dynamic"][@"components"][@"main"][@"edges"];
+    Check([[cardLists[0][@"node"][@"children"] valueForKey:@"id"] isEqual:@[@"plain"]], @"Remove ads shown as feed cards in search");
     NSDictionary *highlights = @{@"data": @{@"subredditInfoByName": @{@"highlightedPosts": @[
       @{@"post": @{@"isNsfw": @YES}}, @{@"post": @{@"isNsfw": @NO}}, NSNull.null
     ]}}};
@@ -513,7 +639,13 @@ int main(void) {
     NSDictionary *checked = [NSJSONSerialization JSONObjectWithData:RFFeedHidingFullTextMatches(Data(bodyFeed), Data(details), keywords) options:0 error:NULL];
     NSArray *checkedEdges = checked[@"data"][@"homeV3"][@"elements"][@"edges"];
     Check([checkedEdges[0][@"node"][@"cells"] count] == 0, @"Hide posts with a keyword further down their text");
+    Check([checkedEdges[0][@"node"][@"id"] isEqual:[@"redditfilter-" stringByAppendingString:CardId(@"t3_a")]], @"Leave no post ID on those either");
     Check([checkedEdges[1][@"node"][@"cells"] count] == 1, @"Keep posts without keywords in their full text");
+    NSArray *detailRows = details[@"data"][@"postsInfoByIds"];
+    NSDictionary *twice = @{@"data": @{@"postsInfoByIds": @[ detailRows[0], detailRows[0] ]}};
+    NSDictionary *checkedTwice = [NSJSONSerialization JSONObjectWithData:RFFeedHidingFullTextMatches(Data(bodyFeed), Data(twice), keywords) options:0 error:NULL];
+    Check([[checkedTwice valueForKeyPath:@"data.homeV3.elements.edges"][0][@"node"][@"id"] isEqual:checkedEdges[0][@"node"][@"id"]],
+          @"Change a hidden card's ID only once");
     NSDictionary *previews = Feed(@[
       @{@"__typename": @"PostPreviewComponent", @"id": @"t3_e", @"post": @{@"title": @"Hi", @"content": @{@"markdown": @"...a tesla"}}},
       @{@"__typename": @"PostPreviewComponent", @"id": @"t3_f", @"post": @{@"title": @"Hi", @"content": NSNull.null}},
@@ -731,6 +863,19 @@ int main(void) {
     Check([[RFStatsSnapshot()[kRFStatsCounts] valueForKeyPath:@"@sum.self"] integerValue] == 0 &&
               [RFStatsSnapshot()[kRFStatsDays] count] == 0,
           @"Reset the stats");
+
+    // Pinned comments: collapsed, but not the copy of a deleted post that Show removed pins itself.
+    NSDictionary *(^pinned)(NSString *, BOOL, NSString *) = ^NSDictionary *(NSString *identifier, BOOL sticky, NSString *flair) {
+      return @{@"node": @{@"__typename": @"Comment", @"id": identifier, @"isStickied": @(sticky), @"isInitiallyCollapsed": @NO,
+                          @"authorFlair": flair ? @{@"text": flair} : NSNull.null}};
+    };
+    NSDictionary *pinnedPage = Post(@{@"commentForest": @{@"trees": @[pinned(@"t1_mod", YES, nil), pinned(@"t1_rfabc", YES, @"Recovered"),
+                                                                     pinned(@"t1_rfreal", YES, nil), pinned(@"t1_plain", NO, nil)]}});
+    RFPrefs collapsePinned = {.pinnedComments = YES};
+    NSArray *pinnedStates = [Filter(pinnedPage, @"PostInfoByIdComments", collapsePinned)[@"data"][@"postInfoById"][@"commentForest"][@"trees"]
+        valueForKeyPath:@"node.isInitiallyCollapsed"];
+    Check([pinnedStates isEqual:(@[@YES, @NO, @YES, @NO])], @"Collapse pinned comments, except the recovered post");
+    Check([Filter(pinnedPage, @"PostInfoByIdComments", off) isEqual:pinnedPage], @"Pinned comments off leaves them open");
 
     puts("All JSON filtering regression tests passed.");
   }

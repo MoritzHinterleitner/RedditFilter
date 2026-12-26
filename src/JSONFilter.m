@@ -34,7 +34,7 @@ static id RFValueAtPath(id root, NSString *path) {
 }
 
 BOOL RFPrefsAnyEnabled(RFPrefs p) {
-  return p.promoted || p.recommended || p.nsfw || p.awards || p.scores || p.automod || p.videosForYou || p.extraCards || p.keywords ||
+  return p.promoted || p.recommended || p.nsfw || p.awards || p.scores || p.automod || p.pinnedComments || p.videosForYou || p.extraCards || p.keywords ||
          p.redgifsDirect || p.followingSort || p.classicCommentViewer || p.gamesTab;
 }
 
@@ -242,6 +242,22 @@ static NSString *RFWithoutLinkTargets(NSString *markdown) {
                                     withTemplate:@"]"];
 }
 
+// The text without the line Show removed puts above it ("Removed by moderators", ArchiveRestore.m), which
+// isn't the author's.
+static NSString *RFWithoutArchiveLabel(NSString *markdown) {
+  static NSRegularExpression *label;
+  static dispatch_once_t once;
+  dispatch_once(&once, ^{
+    label = [NSRegularExpression
+        regularExpressionWithPattern:@"^\\*(?:Deleted(?: post)?|Removed(?: by (?:moderators|AutoModerator|Reddit))?)"
+                                     @"(?: \u00b7 (?:Recovered|Not in the archive))?\\*(?:\n\n|$)"
+                             options:0
+                               error:NULL];
+  });
+  if (![markdown hasPrefix:@"*"]) return markdown;
+  return [label stringByReplacingMatchesInString:markdown options:0 range:NSMakeRange(0, markdown.length) withTemplate:@""];
+}
+
 // The full text of a post or comment: its title (posts only) and its whole body.
 static BOOL RFContentMatchesKeywords(NSDictionary *node, NSRegularExpression *regex) {
   NSMutableArray<NSString *> *texts = [NSMutableArray array];
@@ -249,7 +265,7 @@ static BOOL RFContentMatchesKeywords(NSDictionary *node, NSRegularExpression *re
   if (title) [texts addObject:title];
   NSDictionary *content = RFDict(node[@"content"]);
   NSString *body = RFString(content[@"markdown"]) ?: RFString(content[@"preview"]);
-  if (body) [texts addObject:RFWithoutLinkTargets(body)];
+  if (body) [texts addObject:RFWithoutLinkTargets(RFWithoutArchiveLabel(body))];
   return RFTextsMatchKeywords(texts, regex);
 }
 
@@ -263,6 +279,31 @@ static BOOL RFHasNSFWIndicator(id object) {
       if (text && [text rangeOfString:@"nsfw" options:NSCaseInsensitiveSearch].location != NSNotFound)
         return YES;
     }
+  return NO;
+}
+
+// The copy of a deleted post that Show removed pins above its comments (ArchiveRestore.m).
+static BOOL RFIsArchivedPostComment(NSDictionary *comment) {
+  return [RFString(comment[@"id"]) hasPrefix:@"t1_rf"] &&
+         [RFString(RFDict(comment[@"authorFlair"])[@"text"]) isEqualToString:@"Recovered"];
+}
+
+// Hides a post's feed card by emptying it: a card without cells takes no space. Its IDs are changed too, so
+// they're no longer a post's. The app keeps a list of the feed's posts, and swiping sideways on a post page
+// opens the next one on it, so an ad or hidden post that kept its ID would still come up there.
+static void RFHideCard(NSMutableDictionary *card) {
+  for (NSString *key in @[ @"id", @"groupId" ])
+    if (RFString(card[key]) && ![card[key] hasPrefix:kRFHiddenCardPrefix]) // hidden already: leave its IDs
+      card[key] = [kRFHiddenCardPrefix stringByAppendingString:card[key]];
+  card[@"cells"] = @[];
+  if (card[@"adPayload"]) card[@"adPayload"] = NSNull.null; // as on any other post's card
+}
+
+// Ads carry an adPayload. A crosspost shows another post's card inside its own, which has one too.
+static BOOL RFIsAdCard(NSDictionary *card) {
+  if (RFDict(card[@"adPayload"])) return YES;
+  for (id cell in RFArray(card[@"cells"]))
+    if (RFDict(RFDict(RFDict(cell)[@"innerPost"])[@"adPayload"])) return YES;
   return NO;
 }
 
@@ -295,6 +336,10 @@ static BOOL RFFilterNode(id object, const RFContext *ctx) {
       node[@"isInitiallyCollapsed"] = @YES;
       changed = YES;
     }
+    if (!isPost && p.pinnedComments && RFTrue(node[@"isStickied"]) && !RFIsArchivedPostComment(node)) {
+      node[@"isInitiallyCollapsed"] = @YES;
+      changed = YES;
+    }
     return changed;
   }
 
@@ -307,16 +352,16 @@ static BOOL RFFilterNode(id object, const RFContext *ctx) {
 
   if (![type isEqualToString:@"CellGroup"]) return NO;
 
-  // Promoted: ads carry an adPayload. Emptying the cells hides the whole post.
-  if (p.promoted && RFDict(node[@"adPayload"])) {
+  // Promoted: emptying the cells hides the whole post.
+  if (p.promoted && RFIsAdCard(node)) {
     RFCount(RFStatFeedAds, node);
-    node[@"cells"] = @[];
+    RFHideCard(node);
     return YES;
   }
 
   if (ctx->keywords && RFMatchesKeywords(RFArray(node[@"cells"]), ctx->keywords)) {
     RFCount(RFStatKeywordPosts, node);
-    node[@"cells"] = @[];
+    RFHideCard(node);
     return YES;
   }
 
@@ -328,7 +373,7 @@ static BOOL RFFilterNode(id object, const RFContext *ctx) {
     for (id cell in RFArray(node[@"cells"])) {
       if (!RFHasNSFWIndicator(cell)) continue;
       RFCount(RFStatNSFW, node);
-      node[@"cells"] = @[];
+      RFHideCard(node);
       return YES;
     }
   }
@@ -452,7 +497,7 @@ static NSArray<NSString *> *RFCardFields(NSArray *edges) {
 // hidden post. Removing the element, or emptying it in place, can stop the feed loading more posts.
 // `fields`: a real card's fields (each left null), or nil for the known ones.
 static NSDictionary *RFEmptyCard(NSDictionary *element, NSArray<NSString *> *fields) {
-  NSString *identifier = [@"redditfilter-" stringByAppendingString:RFString(element[@"id"]) ?: @"video_in_feed_unit"];
+  NSString *identifier = [kRFHiddenCardPrefix stringByAppendingString:RFString(element[@"id"]) ?: @"video_in_feed_unit"];
   NSMutableDictionary *card = [NSMutableDictionary dictionary];
   for (NSString *field in fields ?: @[ @"adPayload", @"recommendationContext", @"aiDisclosure" ]) card[field] = NSNull.null;
   [card addEntriesFromDictionary:@{
@@ -463,6 +508,8 @@ static NSDictionary *RFEmptyCard(NSDictionary *element, NSArray<NSString *> *fie
   }];
   return card;
 }
+
+static BOOL RFFilterUnitPosts(id unit, const RFContext *ctx);
 
 // An array of { node: ... } wrappers: feed edges and comment trees.
 static BOOL RFFilterEdges(NSArray *edges, const RFContext *ctx) {
@@ -486,8 +533,14 @@ static BOOL RFFilterEdges(NSArray *edges, const RFContext *ctx) {
       continue;
     }
     changed |= RFFilterNode(RFDict(edge)[@"node"], ctx);
+    changed |= RFFilterUnitPosts(RFDict(edge)[@"node"], ctx);
   }
   return changed;
+}
+
+// Some units hold a feed of their own, e.g. the related posts at the end of a post page.
+static BOOL RFFilterUnitPosts(id unit, const RFContext *ctx) {
+  return RFFilterEdges(RFArray(RFDict(RFDict(unit)[@"components"])[@"edges"]), ctx);
 }
 
 static NSString *const kRFHiddenCommentText = @"Hidden by keyword filter";
@@ -638,6 +691,8 @@ static BOOL RFFilterPostExtras(NSMutableDictionary *root, const RFContext *ctx) 
       changed = YES;
     }
   }
+  // Related posts that are left are full post cards, which can be ads like any others.
+  for (id edge in RFArray(components[@"edges"])) changed |= RFFilterUnitPosts(RFDict(edge)[@"node"], ctx);
   NSArray *highlights = RFArray(root[@"highlightedPosts"]);
   if (ctx->prefs.nsfw && highlights) {
     NSArray *filtered = [highlights filteredArrayUsingPredicate:[NSPredicate predicateWithBlock:^BOOL(id item, NSDictionary *bindings) {
@@ -657,12 +712,14 @@ static BOOL RFFilterPostExtras(NSMutableDictionary *root, const RFContext *ctx) 
 
 // An ad among search results: a SearchAdPost card wrapping an AdPost. Results are edges at
 // search.dynamic.components.main.edges, and most are in a SearchListComponent there, as its children
-// (Reddit 2026.46). Matched by type rather than path, so it still works if the results move.
+// (Reddit 2026.46). Matched by type rather than path, so it still works if the results move. A result can
+// also be shown as a feed card, which has a feed ad's adPayload.
 static BOOL RFIsSearchAd(id item) {
   NSDictionary *card = RFDict(item);
   NSDictionary *node = RFDict(card[@"node"]) ?: card;
   return [RFString(node[@"__typename"]) isEqualToString:@"SearchAdPost"] ||
-         [RFString(RFDict(node[@"post"])[@"__typename"]) isEqualToString:@"AdPost"];
+         [RFString(RFDict(node[@"post"])[@"__typename"]) isEqualToString:@"AdPost"] ||
+         RFIsAdCard(RFDict(RFDict(node[@"presentation"])[@"cellGroup"]));
 }
 
 // Removes search ad cards from every list of results in a search response. Removed rather than emptied:
@@ -695,6 +752,28 @@ static BOOL RFDropSearchAds(id object) {
   return changed;
 }
 
+#pragma mark - Media viewer
+
+// The full-screen viewer's next posts, at <feed>.elements.edges. It skips the ads RFFilterGeneric marks
+// hidden; they're taken out of the list as well, in case it stops doing that.
+static BOOL RFDropHiddenMediaAds(NSDictionary *payload) {
+  BOOL changed = NO;
+  for (id feed in payload.allValues) {
+    NSMutableDictionary *elements = RFMutableDict(RFDict(feed)[@"elements"]);
+    NSArray *edges = RFArray(elements[@"edges"]);
+    if (!edges) continue;
+    NSMutableArray *kept = [NSMutableArray arrayWithCapacity:edges.count];
+    for (id edge in edges) {
+      NSDictionary *node = RFDict(RFDict(edge)[@"node"]);
+      if (![RFString(node[@"__typename"]) isEqualToString:@"AdPost"] || !RFTrue(node[@"isHidden"])) [kept addObject:edge];
+    }
+    if (kept.count == edges.count) continue;
+    elements[@"edges"] = kept;
+    changed = YES;
+  }
+  return changed;
+}
+
 #pragma mark - Filtering whole responses
 
 // Schema-agnostic fallback for operations without a fast path, or when a fast
@@ -711,7 +790,11 @@ static BOOL RFFilterGeneric(NSDictionary *payload, const RFContext *ctx) {
 
     // Feeds: <root>.<any key>.edges. Every key is checked because dictionary
     // order is random and nearly every object also has a __typename key.
-    for (id child in dict.allValues) changed |= RFFilterEdges(RFArray(RFDict(child)[@"edges"]), ctx);
+    // A post's Perspectives are one level further in: <root>.<any key>.feed.edges.
+    for (id child in dict.allValues) {
+      changed |= RFFilterEdges(RFArray(RFDict(child)[@"edges"]), ctx);
+      changed |= RFFilterEdges(RFArray(RFDict(RFDict(child)[@"feed"])[@"edges"]), ctx);
+    }
 
     // Comments: <root>.commentForest.trees
     changed |= RFFilterEdges(RFArray(RFValueAtPath(dict, @"commentForest.trees")), ctx);
@@ -853,13 +936,48 @@ static BOOL RFAdjustExperiments(NSMutableDictionary *container, NSString *key, R
     [kept addObject:item];
   }
   if (prefs.followingSort && !hasSort) {
-    [kept addObject:@{@"experimentName": kRFFollowingSortExperiment, @"id": kRFAddedVariantId, @"name": kRFFollowingSortVariant,
-                      @"version": @"1"}];
+    NSMutableDictionary *variant = [@{@"experimentName": kRFFollowingSortExperiment, @"id": kRFAddedVariantId,
+                                      @"name": kRFFollowingSortVariant, @"version": @"1"} mutableCopy];
+    // In an answer (unlike the cache), the fields the query asks for must all be there for the app to read it.
+    NSDictionary *sibling = RFDict(variants.firstObject);
+    if (sibling[@"__typename"])
+      for (NSString *field in sibling)
+        if (!variant[field])
+          variant[field] = [field isEqualToString:@"__typename"] ? sibling[field]
+                           : RFArray(sibling[field])             ? @[]
+                                                                 : NSNull.null;
+    [kept addObject:variant];
     changed = YES;
   }
   if (!changed) return NO;
   container[key] = kept;
   return YES;
+}
+
+// The requests for the account's experiments. The app picks between them: 2026.50 uses the
+// "AndProperties" ones, earlier versions (and some accounts) the others.
+static NSSet<NSString *> *RFExperimentOperations(void) {
+  static NSSet *set;
+  static dispatch_once_t once;
+  dispatch_once(&once, ^{
+    set = [NSSet setWithObjects:@"GetAllExperimentVariants", @"GetAllExperimentVariantsAndProperties",
+                                @"GetFirstLaunchExperimentVariants", @"GetFirstLaunchExperimentVariantsAndProperties", nil];
+  });
+  return set;
+}
+
+// The list is {"experimentVariants": […]} in the plain answer and
+// {"experimentsAndProperties": {"experimentVariants": […]}} in the other. The first-launch answers may
+// name their field differently, so the list is found by what's in it.
+static BOOL RFAdjustExperimentsAnswer(NSMutableDictionary *payload, RFPrefs prefs) {
+  BOOL changed = NO;
+  for (NSString *key in payload.allKeys) {
+    if ([key isEqualToString:@"experimentVariants"] || RFString(RFDict(RFArray(payload[key]).firstObject)[@"experimentName"]))
+      changed |= RFAdjustExperiments(payload, key, prefs);
+    else
+      changed |= RFAdjustExperiments(RFMutableDict(payload[key]), @"experimentVariants", prefs);
+  }
+  return changed;
 }
 
 NSURLRequest *RFFeedRequestInSort(NSURLRequest *request, NSString *sort, NSString *time) {
@@ -907,8 +1025,7 @@ static BOOL RFHideGamesTab(NSDictionary *payload) {
 }
 
 static BOOL RFFilterResponse(NSMutableDictionary *json, NSDictionary *payload, NSString *op, const RFContext *ctx) {
-  if ([op isEqualToString:@"GetAllExperimentVariants"])
-    return RFAdjustExperiments(RFMutableDict(payload), @"experimentVariants", ctx->prefs);
+  if ([RFExperimentOperations() containsObject:op]) return RFAdjustExperimentsAnswer(RFMutableDict(payload), ctx->prefs);
   if ([op isEqualToString:@"GamesTabEligibility"]) return ctx->prefs.gamesTab && RFHideGamesTab(payload);
   for (size_t i = 0; i < sizeof(kFastPaths) / sizeof(kFastPaths[0]); i++) {
     const RFFastPath *fast = &kFastPaths[i];
@@ -921,6 +1038,10 @@ static BOOL RFFilterResponse(NSMutableDictionary *json, NSDictionary *payload, N
   if ([op isEqualToString:@"PostInfoById"] || [op isEqualToString:@"PostInfoByIdComments"])
     return RFFilterPostInfo(json, payload, ctx);
   if ([op isEqualToString:@"PdpCommentsAds"]) return RFFilterCommentAds(json, payload, ctx);
+  if ([op isEqualToString:@"RecommendedMedia"] || [op isEqualToString:@"OptimizedRecommendedMedia"]) {
+    BOOL changed = RFFilterGeneric(payload, ctx);
+    return (ctx->prefs.promoted && RFDropHiddenMediaAds(payload)) || changed;
+  }
   // Search results (SearchDynamic, and any other search operation).
   if ([op hasPrefix:@"Search"]) {
     BOOL changed = ctx->prefs.promoted && RFDropSearchAds(payload);
@@ -1222,7 +1343,7 @@ NSData *RFFeedHidingFullTextMatches(NSData *feedData, NSData *detailsData, RFPre
     if (!matching) continue;
     if (!(keywords && RFContentMatchesKeywords(post, keywords)) && !RFPostMatchesRules(post, rules)) continue;
     RFCount(RFStatKeywordPosts, post);
-    for (NSMutableDictionary *card in matching) card[@"cells"] = @[];
+    for (NSMutableDictionary *card in matching) RFHideCard(card);
     changed = YES;
   }
   return changed ? [NSJSONSerialization dataWithJSONObject:json options:0 error:NULL] : nil;

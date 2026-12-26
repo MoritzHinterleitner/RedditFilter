@@ -5,7 +5,7 @@ INSTALL_TARGET_PROCESSES = RedditApp Reddit
 
 ARCHS = arm64
 
-PACKAGE_VERSION = 1.4.5
+PACKAGE_VERSION = 1.4.6
 # Shown in the About section of the settings screen (saved before the app version gets added below)
 RF_VERSION := $(PACKAGE_VERSION)
 ifdef APP_VERSION
@@ -26,7 +26,7 @@ include $(THEOS)/makefiles/common.mk
 
 TWEAK_NAME = RedditFilter
 
-$(TWEAK_NAME)_FILES = $(wildcard src/*.x*) $(wildcard src/*.m)
+$(TWEAK_NAME)_FILES = $(wildcard src/*.x*) $(wildcard src/*.m) RedditSideloadFix/fishhook/fishhook.c
 $(TWEAK_NAME)_CFLAGS = -fobjc-arc -Isrc -Isrc/include -Wno-module-import-in-extern-c
 $(TWEAK_NAME)_FRAMEWORKS = UIKit QuartzCore WebKit SafariServices Network UniformTypeIdentifiers
 

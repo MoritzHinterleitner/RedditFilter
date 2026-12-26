@@ -1,6 +1,7 @@
 #import <objc/message.h>
 #import <objc/runtime.h>
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
+#import "RedditTheme.h"
 #import "FeedFilterSettingsViewController.h"
 #import "ScreenRestore.h"
 #import "KeywordsViewController.h"
@@ -14,6 +15,7 @@
 #import "RFStatsViewController.h"
 #import "UpdateChecker.h"
 #import "HomeStartFeed.h"
+#import "ArchiveRestore.h"
 
 #ifndef RF_VERSION
 #define RF_VERSION "dev" // the Makefile passes the real version
@@ -38,6 +40,7 @@ typedef NS_ENUM(NSInteger, RFToggleTag) {
   RFRefreshPill, RFCleanShare, RFBlockTrackers, RFStartFollowing, RFSwipePosts, RFArchiveRestore, RFArchiveProfiles, RFFollowingSort, RFClassicCommentViewer,
   RFGamesTab, RFCommunitiesTab, RFBananaCounter, RFNotificationsPrompt, RFTranslations,
   RFSideMenuGames, RFSideMenuResources, RFSideMenuRedditPro, RFSideMenuRecent, RFRedgifsCount,
+  RFPinnedComments, RFArchiveAsk, RFLiquidGlass,
 };
 static const RFToggleRow kToggleRows[] = {
     {kRedditFilterPromoted, @"Promoted", @"Show ads in feeds and comments", @"rpl3/tag,icon_tag", YES},
@@ -124,6 +127,11 @@ static const RFToggleRow kToggleRows[] = {
     {kRedditFilterSideMenuRecent, @"Recently visited", @"Show it in the side menu", @"rpl3/clock", YES},
     {kRedditFilterRedgifsStats, @"Count videos", @"Show how many videos were switched to RedGIFs today", @"rpl3/pieChart", NO,
      kRedditFilterRedgifsDirect},
+    {kRedditFilterCollapsePinned, @"Pinned comments", @"Always collapse pinned comments", @"rpl3/pin,icon_pin", NO},
+    {kRedditFilterArchiveAsk, @"Only when asked", @"Show a button on posts instead",
+     @"rpl3/tap,rpl3/history,icon_hide", NO, kRedditFilterArchiveRestore},
+    {kRedditFilterLiquidGlass, @"Liquid Glass", @"Use the iOS 26 design for bars and buttons",
+     @"rpl3/effect,rpl3/appearance", YES},
 };
 static const NSInteger kToggleRowCount = sizeof(kToggleRows) / sizeof(kToggleRows[0]);
 static const NSInteger kAboutUpdateRow = 1;
@@ -148,22 +156,6 @@ static const RFToggleRow *RFToggleRowForKey(NSString *key) {
 // Use our own layout: Reddit's legacy toggle cells no longer match its SwiftUI Settings.
 // Modern Settings uses RPL tokens; the old body/meta colours belong to Reddit's legacy UI.
 // Resolve through each view's RUI so light/dark and Reddit's selected theme stay in sync.
-static id RFObjectProperty(id object, NSString *name) {
-  SEL selector = NSSelectorFromString(name);
-  NSMethodSignature *signature = [object methodSignatureForSelector:selector];
-  if (signature.numberOfArguments != 2 || signature.methodReturnType[0] != '@') return nil;
-  return ((id (*)(id, SEL))objc_msgSend)(object, selector);
-}
-
-static UIColor *RFPaletteColor(UIView *view, NSString *token) {
-  id object = view;
-  for (NSString *key in @[@"rui", @"color", @"rpl", @"neutral", token]) {
-    object = RFObjectProperty(object, key);
-    if (!object) return nil;
-  }
-  return [object isKindOfClass:UIColor.class] ? object : nil;
-}
-
 static void RFApplyThemeToken(UIView *view, SEL setter, SEL themeGetter, NSString *token) {
   UIColor *fallback = RFPaletteColor(view, token);
   if (!fallback) {
@@ -350,6 +342,7 @@ static NSString *const kRootCellID = @"RFRootCellID"; // the root page's shorter
                                                                  message:self.infoText
                                                           preferredStyle:UIAlertControllerStyleAlert];
   [alert addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleCancel handler:nil]];
+  alert.overrideUserInterfaceStyle = RFRedditStyle(controller.view);
   [controller presentViewController:alert animated:YES completion:nil];
 }
 - (void)showDisclosure:(BOOL)show {
@@ -388,6 +381,77 @@ static NSString *const kRootCellID = @"RFRootCellID"; // the root page's shorter
   // VoiceOver reads the row as one: its title and the current choice.
   self.accessibilityValue = value;
   self.selectionStyle = UITableViewCellSelectionStyleNone;
+}
+@end
+
+// Whether the archive is answering: a green dot that pulses, a red one that doesn't, or a grey one before
+// anything has been looked up. It keeps itself up to date while it's showing.
+@interface RFArchiveStatusCell : RFSettingsCell
+@end
+
+@implementation RFArchiveStatusCell {
+  UIView *_dot;
+  UIView *_halo; // the pulse, behind the dot
+}
+- (instancetype)initWithStyle:(UITableViewCellStyle)style reuseIdentifier:(NSString *)identifier {
+  self = [super initWithStyle:style reuseIdentifier:identifier];
+  if (!self) return nil;
+  [self showDisclosure:YES]; // the text runs to the end of the row
+  self.disclosure.hidden = YES;
+  self.selectionStyle = UITableViewCellSelectionStyleNone;
+  self.mainLabel.text = @"Arctic Shift";
+  _halo = [UIView new];
+  _dot = [UIView new];
+  for (UIView *view in @[ _halo, _dot ]) {
+    view.layer.cornerRadius = 5;
+    view.translatesAutoresizingMaskIntoConstraints = NO;
+    [self.rowIcon addSubview:view];
+    [NSLayoutConstraint activateConstraints:@[
+      [view.widthAnchor constraintEqualToConstant:10],
+      [view.heightAnchor constraintEqualToConstant:10],
+      [view.centerXAnchor constraintEqualToAnchor:self.rowIcon.centerXAnchor],
+      [view.centerYAnchor constraintEqualToAnchor:self.rowIcon.centerYAnchor],
+    ]];
+  }
+  self.isAccessibilityElement = YES;
+  self.accessibilityLabel = self.mainLabel.text;
+  self.accessibilityTraits = UIAccessibilityTraitStaticText;
+  for (NSNotificationName name in @[ RFArchiveStatusDidChangeNotification, UIAccessibilityReduceMotionStatusDidChangeNotification ])
+    [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(rfUpdate) name:name object:nil];
+  [self rfUpdate];
+  return self;
+}
+- (void)didMoveToWindow {
+  [super didMoveToWindow];
+  if (self.window) [self rfUpdate]; // iOS drops the animation while the row is off screen
+}
+- (void)rfUpdate {
+  RFArchiveStatus status = RFArchiveCurrentStatus();
+  BOOL answering = status == RFArchiveStatusAnswering;
+  _dot.backgroundColor = answering                               ? UIColor.systemGreenColor
+                         : status == RFArchiveStatusNotAnswering ? UIColor.systemRedColor
+                                                                 : UIColor.systemGrayColor;
+  _halo.backgroundColor = _dot.backgroundColor;
+  self.detailLabel.text = answering                               ? @"Answering"
+                          : status == RFArchiveStatusNotAnswering ? @"Not answering right now"
+                                                                  : @"Nothing looked up yet";
+  self.accessibilityValue = self.detailLabel.text;
+  [_halo.layer removeAllAnimations];
+  _halo.hidden = !answering || UIAccessibilityIsReduceMotionEnabled();
+  if (_halo.hidden) return;
+  CABasicAnimation *grow = [CABasicAnimation animationWithKeyPath:@"transform.scale"];
+  grow.fromValue = @1;
+  grow.toValue = @2.4;
+  CABasicAnimation *fade = [CABasicAnimation animationWithKeyPath:@"opacity"];
+  fade.fromValue = @0.6;
+  fade.toValue = @0;
+  CAAnimationGroup *pulse = [CAAnimationGroup animation];
+  pulse.animations = @[ grow, fade ];
+  pulse.duration = 1.6;
+  pulse.repeatCount = HUGE_VALF;
+  pulse.timingFunction = [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseOut];
+  pulse.removedOnCompletion = NO; // or it stops for good when the app goes to the background
+  [_halo.layer addAnimation:pulse forKey:@"pulse"];
 }
 @end
 
@@ -610,17 +674,20 @@ static NSArray<NSNumber *> *RFSections(id settings) {
 static NSArray<NSNumber *> *RFTags(RFSection section) {
   switch (section) {
     case RFSectionFilters: return @[@(RFPromoted), @(RFRecommended), @(RFNSFW), @(RFVideos), @(RFExtraCards)];
-    case RFSectionAppearance:
-      return @[@(RFAwards), @(RFScores), @(RFColoured), @(RFApollo), @(RFRefreshPill), @(RFGamesTab), @(RFCommunitiesTab),
-               @(RFBananaCounter), @(RFNotificationsPrompt), @(RFTranslations)]; // then Article links
+    case RFSectionAppearance: { // then Article links
+      NSArray *tags = @[@(RFAwards), @(RFScores), @(RFColoured), @(RFApollo), @(RFRefreshPill), @(RFGamesTab),
+                        @(RFCommunitiesTab), @(RFBananaCounter), @(RFNotificationsPrompt), @(RFTranslations)];
+      if (@available(iOS 26.0, *)) return [tags arrayByAddingObject:@(RFLiquidGlass)];
+      return tags;
+    }
     case RFSectionSwipe: return @[@(RFSwipe), @(RFLeft), @(RFRight), @(RFTap)];
-    case RFSectionCollapse: return @[@(RFAutoMod)];
+    case RFSectionCollapse: return @[@(RFAutoMod), @(RFPinnedComments)];
     case RFSectionFeed: return @[@(RFKeepFeed), @(RFRestoreScreens)];
     case RFSectionRestoreOptions: return @[@(RFRestoreAfterSwipe)]; // then the Restore for row
     case RFSectionRedgifs: return @[@(RFDirect), @(RFSD), @(RFMobileSD), @(RFRedgifsCount)];
     case RFSectionPrivacy: return @[@(RFCleanShare), @(RFBlockTrackers)];
     case RFSectionHome: return @[@(RFStartFollowing), @(RFFollowingSort)];
-    case RFSectionArchive: return @[@(RFArchiveRestore), @(RFArchiveProfiles)];
+    case RFSectionArchive: return @[@(RFArchiveRestore), @(RFArchiveAsk), @(RFArchiveProfiles)];
     case RFSectionPostSwipe: return @[@(RFSwipePosts)];
     case RFSectionSwipeHaptics: return @[@(RFHaptics)];
     case RFSectionMediaSwipe: return @[@(RFClassicCommentViewer)];
@@ -787,6 +854,7 @@ static NSString *RFVersionText(void) {
 }
 
 static NSString *const kLinkCellID = @"RFLinkCellID";
+static NSString *const kArchiveStatusCellID = @"RFArchiveStatusCellID";
 
 // Article links: one choice, saved as the two switches it stands for. Safari hides the panel too, so an
 // article that still opens in Reddit's viewer (Safari couldn't take it) is full page as well.
@@ -933,6 +1001,7 @@ static void RFShowSafariSetup(UIViewController *controller) {
                                @"or twice to stay on the web until you close that tab."
                 preferredStyle:UIAlertControllerStyleAlert];
   [alert addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleCancel handler:nil]];
+  alert.overrideUserInterfaceStyle = RFRedditStyle(controller.view);
   [controller presentViewController:alert animated:YES completion:nil];
 }
 
@@ -968,6 +1037,9 @@ static NSString *RFInfoText(NSInteger tag) {
     case RFTranslations:
       return @"Reddit can show posts and comments machine-translated into your app language. Turn this off to "
              @"always see them as they were written. Posts already loaded stay as they are until you refresh.";
+    case RFLiquidGlass:
+      return @"\"Liquid Glass\" is the see-through design Apple added in iOS 26. Turn this off for the flat bars and "
+             @"buttons Reddit has on iOS 18. Pop-up menus stay as they are. Restart Reddit after changing it.";
     case RFStartFollowing:
       return @"Reddit opens Home on the tab you last used. This opens it on Following every time.";
     case RFFollowingSort:
@@ -1012,7 +1084,12 @@ static NSString *RFInfoText(NSInteger tag) {
       return @"If posts or ads come back, turn this on, use Reddit for a minute, then share the report.";
     case RFArchiveRestore:
       return @"Sends Arctic Shift, a public archive of Reddit, the IDs of removed or deleted posts and comments as "
-             @"they load, and the community of a deleted post. It shows the text if the archive saved it.";
+             @"they load, and the community of a deleted post. It shows the text if the archive saved it. Removed "
+             @"comments it doesn't have say \"Not in the archive\".";
+    case RFArchiveAsk:
+      return @"Posts with something removed get a \"Show removed\" button. Nothing about a post is sent to Arctic "
+             @"Shift until you tap it, and it only counts for that post until you leave it. Comments opened from "
+             @"the full-screen viewer don't have the button, so open the post itself there.";
     case RFArchiveProfiles:
       return @"Shows archived posts and comments on hidden profiles and restores deleted ones on other profiles. "
              @"It sends Arctic Shift the usernames of the profiles you open, and the IDs of the posts their comments "
@@ -1092,6 +1169,7 @@ static void RFShowRestartAlert(UIViewController *controller, NSString *message) 
                                           message:message
                                    preferredStyle:UIAlertControllerStyleAlert];
   [alert addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleCancel handler:nil]];
+  alert.overrideUserInterfaceStyle = RFRedditStyle(controller.view);
   [controller presentViewController:alert animated:YES completion:nil];
 }
 
@@ -1106,6 +1184,7 @@ static void RFPresentWhenFree(UIViewController *controller, UIViewController *al
     });
     return;
   }
+  alert.overrideUserInterfaceStyle = RFRedditStyle(controller.view);
   [controller presentViewController:alert animated:YES completion:nil];
 }
 
@@ -1231,6 +1310,7 @@ static void RFKeepTableInSheet(UITableView *table) {
   [self.tableView registerClass:toggleCellClass forCellReuseIdentifier:kToggleCellID];
   [self.tableView registerClass:toggleCellClass forCellReuseIdentifier:kLinkCellID];
   [self.tableView registerClass:toggleCellClass forCellReuseIdentifier:kRootCellID];
+  [self.tableView registerClass:RFArchiveStatusCell.class forCellReuseIdentifier:kArchiveStatusCellID];
   self.tableView.estimatedRowHeight = 63.0;
   self.tableView.rowHeight = UITableViewAutomaticDimension;
   self.tableView.separatorStyle = UITableViewCellSeparatorStyleNone;
@@ -1328,6 +1408,7 @@ static void RFKeepTableInSheet(UITableView *table) {
   }];
   objc_setAssociatedObject(picker, &kRFBackupPickerKey, delegate, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
   picker.delegate = delegate;
+  picker.overrideUserInterfaceStyle = RFRedditStyle(self.view);
   [self presentViewController:picker animated:YES completion:nil];
 }
 
@@ -1341,6 +1422,7 @@ static void RFKeepTableInSheet(UITableView *table) {
   }];
   objc_setAssociatedObject(picker, &kRFBackupPickerKey, delegate, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
   picker.delegate = delegate;
+  picker.overrideUserInterfaceStyle = RFRedditStyle(self.view);
   [self presentViewController:picker animated:YES completion:nil];
 }
 
@@ -1377,7 +1459,8 @@ static void RFKeepTableInSheet(UITableView *table) {
                                             // These only take effect after a restart, as when changed by hand.
                                             NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
                                             BOOL sortBefore = [defaults boolForKey:kRedditFilterFollowingSort],
-                                                 viewerBefore = [defaults boolForKey:kRedditFilterClassicCommentViewer];
+                                                 viewerBefore = [defaults boolForKey:kRedditFilterClassicCommentViewer],
+                                                 glassBefore = [defaults boolForKey:kRedditFilterLiquidGlass];
                                             if (!RFBackupApply(summary, NSUserDefaults.standardUserDefaults,
                                                                &applyError)) {
                                               RFShowBackupAlert(weakSelf, @"Couldn't import that backup",
@@ -1390,6 +1473,8 @@ static void RFKeepTableInSheet(UITableView *table) {
                                             BOOL restart = RFCleanCachedExperiments();
                                             restart |= sortBefore != [defaults boolForKey:kRedditFilterFollowingSort] ||
                                                        viewerBefore != [defaults boolForKey:kRedditFilterClassicCommentViewer];
+                                            if (@available(iOS 26.0, *))
+                                              restart |= glassBefore != [defaults boolForKey:kRedditFilterLiquidGlass];
                                             UIAlertController *done = [UIAlertController
                                                 alertControllerWithTitle:@"Backup imported"
                                                                  message:[NSString stringWithFormat:@"Your %@ have been updated.",
@@ -1414,6 +1499,8 @@ static void RFKeepTableInSheet(UITableView *table) {
 - (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section {
   RFSection kind = RFSectionAt(self, section);
   if (kind == RFSectionRestoreOptions || kind == RFSectionAppearance) return RFTags(kind).count + 1;
+  if (kind == RFSectionArchive) // then the archive's status
+    return RFTags(kind).count + [NSUserDefaults.standardUserDefaults boolForKey:kRedditFilterArchiveRestore];
   if (kind == RFSectionExperimental) return 1;
   if (kind == RFSectionExperimentalPages) return 2;
   if (RFTags(kind).count) return RFTags(kind).count;
@@ -1506,6 +1593,8 @@ static void RFKeepTableInSheet(UITableView *table) {
   }
   if (section == RFSectionAppearance && tag < 0)
     return RFArticleLinksCell(tableView);
+  if (section == RFSectionArchive && tag < 0)
+    return [tableView dequeueReusableCellWithIdentifier:kArchiveStatusCellID forIndexPath:indexPath];
   if (section == RFSectionRestoreOptions && tag < 0) {
     UITableViewCell *cell = RFRestoreForCell(tableView);
     BOOL enabled = [NSUserDefaults.standardUserDefaults boolForKey:kRedditFilterKeepFeedPosition];
@@ -1574,9 +1663,19 @@ static void RFKeepTableInSheet(UITableView *table) {
     return;
   }
 
+  // iOS picks the design once, at launch.
+  if ([row->key isEqualToString:kRedditFilterLiquidGlass])
+    RFShowRestartAlert(self, @"Fully close and reopen Reddit to change the design.");
+
   // Show or hide today's RedGIFs counts, and forget them when counting is turned off.
   if ([row->key isEqualToString:kRedditFilterRedgifsStats] || [row->key isEqualToString:kRedditFilterRedgifsDirect]) {
     if ([row->key isEqualToString:kRedditFilterRedgifsStats] && !filterOn) RFRedgifsClearToday();
+    [self.tableView reloadData];
+    return;
+  }
+
+  // Show or hide the archive's status.
+  if (sender.tag == RFArchiveRestore) {
     [self.tableView reloadData];
     return;
   }
@@ -1711,6 +1810,7 @@ static void RFKeepTableInSheet(UITableView *table) {
                                                                       applicationActivities:nil];
   share.popoverPresentationController.sourceView = source ?: self.view; // needed on iPad
   share.popoverPresentationController.sourceRect = (source ?: self.view).bounds;
+  share.overrideUserInterfaceStyle = RFRedditStyle(self.view);
   [self presentViewController:share animated:YES completion:nil];
 }
 

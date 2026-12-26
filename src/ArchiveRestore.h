@@ -31,6 +31,17 @@ extern "C" {
 void RFArchiveSetObserver(void (*observer)(RFArchiveEvent event, NSUInteger count));
 void RFArchiveNote(RFArchiveEvent event, NSUInteger count);
 
+// Whether the archive is answering, going by its last response. Nothing is sent to find out, so it's
+// unknown until something has been looked up since the app opened.
+typedef NS_ENUM(NSInteger, RFArchiveStatus) { RFArchiveStatusUnknown, RFArchiveStatusAnswering, RFArchiveStatusNotAnswering };
+RFArchiveStatus RFArchiveCurrentStatus(void);
+// Posted on the main thread when it changes.
+extern NSNotificationName const RFArchiveStatusDidChangeNotification;
+// The status after a request: its HTTP status (0 for no response), its error if any, and whether the answer
+// could be read. A refusal ("slow down") still counts as answering, and no connection on this device's side
+// says nothing about the archive, so `previous` stays.
+RFArchiveStatus RFArchiveStatusAfter(RFArchiveStatus previous, NSInteger httpStatus, NSError *error, BOOL answered);
+
 // The posts and comments in a post page's answer (PostInfoById, PostInfoByIdComments) that Reddit
 // sent without their text, as full names ("t1_abc", "t3_abc"), in order and without repeats.
 NSArray<NSString *> *RFArchiveMissingNames(NSData *data);
@@ -50,6 +61,11 @@ NSData *RFArchiveRestoredPage(NSData *data, NSDictionary<NSString *, NSDictionar
 // RFArchiveRestoredPage.
 NSData *RFArchiveRestoredPostPage(NSData *data, NSDictionary<NSString *, NSDictionary *> *archived, BOOL firstPage, NSDictionary *livePost,
                                   BOOL postAnswer);
+
+// The answer with the removed comments in `names` (those RFArchiveWithoutCopy gave) saying "Not in the
+// archive" where their text would be. Only comments Reddit still sends most of: one its author deleted
+// comes without even a time, so it stays as Reddit shows it. nil if nothing changed.
+NSData *RFArchiveLabelled(NSData *data, NSSet<NSString *> *names);
 
 // Whether the post its author deleted in a post page's answer can be made whole from the archive's
 // copy and the live post. Decided once per post, so its two answers agree.
@@ -76,6 +92,14 @@ NSString *RFArchiveRichText(NSString *markdown, NSString *label);
 // for those it has. Never fails, gives up after a few seconds, and remembers answers for a while.
 // Waits out the archive's rate limit rather than asking again.
 void RFArchiveFetch(NSArray<NSString *> *names, void (^completion)(NSDictionary<NSString *, NSDictionary *> *found));
+
+// The copies RFArchiveFetch or RFArchiveFetchUserPage already found of these, without asking.
+NSDictionary<NSString *, NSDictionary *> *RFArchiveCachedCopies(NSArray<NSString *> *names);
+
+// Those the archive has said it can't help with: it answered without them in the last couple of minutes
+// (it saves new comments with a delay, so that doesn't last), or only has them removed too. Not ones it
+// couldn't be asked about.
+NSSet<NSString *> *RFArchiveWithoutCopy(NSArray<NSString *> *names);
 
 // One page (up to limit) of a user's archived posts or comments (kind "posts" or "comments"), newest
 // first, between the given times (seconds since 1970; 0 for no limit). nil when the archive couldn't be
